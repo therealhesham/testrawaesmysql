@@ -195,7 +195,6 @@ export default function Dashboard({ hasPermission, initialData }: DashboardProps
   const [showErrorModal, setShowErrorModal] = useState(false);
   const [showPermissionModal, setShowPermissionModal] = useState(!hasPermission);
   const [menuPosition, setMenuPosition] = useState<MenuPosition | null>(null);
-  const [detailsRow, setDetailsRow] = useState<number | null>(null);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
@@ -644,10 +643,6 @@ autoFocus
 
   const handleOrderClick = (id: string) => {
     router.push(`/admin/track_order/${id}`);
-  };
-
-  const toggleDetails = (index: number) => {
-    setDetailsRow(detailsRow === index ? null : index);
   };
 
   const calculateAge = (dateofbirth: string | Date) => {
@@ -1275,10 +1270,9 @@ useEffect(() => {
             <table className="w-full text-right text-sm" dir='ltr'>
               <thead className="bg-teal-900 text-white">
                 <tr>
-                  <th className="p-4 text-center w-[10%]">الإجراءات</th>
-                  <th className="p-4 text-center w-[5%]">عرض</th>
-                  <th className="p-4 pr-8 text-right w-[18%]">أخر ملاحظة</th>
-                  <th className="p-4 pr-8 text-right w-[12%]">مدة الطلب</th>
+                  <th className="p-4 text-center w-[12%]">الإجراءات</th>
+                  <th className="p-4 pr-8 text-right w-[20%]">أخر ملاحظة</th>
+                  <th className="p-4 pr-8 text-right w-[13%]">مدة الطلب</th>
                   <th className="p-4 pr-8 cursor-pointer hover:bg-teal-800 text-right w-[25%]" onClick={() => handleSort('maidName')}>
                     <div className="flex items-center justify-start gap-1" dir="rtl">
                       <span>بيانات العاملة</span>
@@ -1345,11 +1339,6 @@ useEffect(() => {
             >
               <X size={22} strokeWidth={2.5} />
             </button>
-          </div>
-        </td>
-        <td className={`p-4 text-center ${row.HomeMaid?.logs?.length > 0 ? 'cursor-pointer' : ''}`}>
-          <div className="flex justify-center">
-            <ChevronDown onClick={() =>  row.HomeMaid?.logs?.length > 0 ? toggleDetails(index) : null}  color={row.HomeMaid?.logs?.length > 0 ? 'black' : 'gray'} />
           </div>
         </td>
         <td className="p-4 pr-8 text-right">
@@ -1445,34 +1434,6 @@ useEffect(() => {
           <span dir="rtl">#{row.id}</span>
         </td>
       </tr>
-      {detailsRow === index && (
-        <tr className="bg-white">
-          <td colSpan={5} className="p-0">
-            <div className="p-4">
-              <div className="border border-gray-300 rounded">
-                <div className="grid grid-cols-5 bg-gray-100 font-bold text-base p-3 border-b border-gray-300 ">
-                  <span>العملية</span>
-                  <span>التاريخ</span>
-                  <span>المستخدم</span>
-                  <span>الوصف</span>
-                  <span>السبب</span>
-                </div>
-                {row.HomeMaid?.logs.length > 0 && (
-                  row.HomeMaid?.logs.map((log: any) => (
-                    <div key={log.id || Math.random()} className="grid grid-cols-5 p-3 text-gray-500 text-sm items-center">
-                      <span>{log.Status || "غير متوفر"}</span>
-                      <span>{log.createdAt ? new Date(log.createdAt).toLocaleString('ar-EG', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : "غير متوفر"}</span>
-                      <span>{log.user?.username || "غير متوفر"}</span>
-                      <span>{log.Details || "غير متوفر"}</span>
-                      <span>{log.reason || "غير متوفر"}</span>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          </td>
-        </tr>
-      )}
     </>
   ))}
 </tbody>

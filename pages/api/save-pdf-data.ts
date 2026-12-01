@@ -140,9 +140,19 @@ const mapGeminiDataToHomemaid = (geminiData: any, selectedImages: string[]) => {
     return null;
   };
 
+  const rawGender = findValue(['gender', 'Gender', 'sex', 'Sex']);
+  const normalizeGenderValue = (val: any): string | null => {
+    if (!val) return null;
+    const s = String(val).trim().toLowerCase();
+    if (s === 'male' || s === 'm' || s === 'ذكر') return 'male';
+    if (s === 'female' || s === 'f' || s === 'أنثى' || s === 'انثى') return 'female';
+    return null;
+  };
+
   return {
     // البيانات الأساسية
     Name: findValue(['Name', 'name', 'full_name', 'FullName']),
+    gender: normalizeGenderValue(rawGender),
     age: parseAge(findValue(['Age', 'age'])),
     Religion: findValue(['Religion', 'religion']),
     maritalstatus: findValue(['MaritalStatus', 'marital_status', 'maritalStatus']),
@@ -286,6 +296,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // 2. معالجة ربط المهنة (Job Title Relation)
     // -------------------------------------------------------
     let professionRelation: any = undefined;
+    let matchedProfessionGender: string | null = null;
     const professionNameValue = homemaidData.job; 
 
     if (professionNameValue) {
@@ -307,6 +318,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
         if (profession) {
             professionRelation = { connect: { id: profession.id } };
+            matchedProfessionGender = profession.gender || null;
         }
     }
     // حذف الحقل النصي إذا لم يكن موجوداً في السكيما، أو تركه إذا كان موجوداً
@@ -363,6 +375,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // 4. الحفظ النهائي
     // -------------------------------------------------------
     const createData: any = { ...homemaidData };
+    if (!createData.gender) {
+      createData.gender = matchedProfessionGender || 'female';
+    }
     
     if (officeRelation) createData.office = officeRelation;
     if (professionRelation) createData.profession = professionRelation;

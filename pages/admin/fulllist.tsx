@@ -5,7 +5,7 @@ import Style from "styles/Home.module.css";
 import { FaSearch, FaRedo, FaFileExcel, FaFilePdf, FaArrowUp, FaArrowDown, FaGripVertical, FaSort, FaSortUp, FaSortDown, FaTh, FaThList, FaFilter } from "react-icons/fa";
 import { ArrowLeftIcon } from "@heroicons/react/outline";
 import { PlusOutlined } from "@ant-design/icons";
-import { Trash2 } from "lucide-react";
+import { Trash2, ChevronDown } from "lucide-react";
 // @ts-ignore
 import Modal from "react-modal";
 import jsPDF from 'jspdf';
@@ -118,6 +118,7 @@ export default function FullList({ recruitmentData, rentalData, initialCounts, h
   const [visibleColumns, setVisibleColumns] = useState<string[]>([
     'id',
     'Name',
+    'gender',
     'phone',
     'Country',
     'maritalstatus',
@@ -974,6 +975,20 @@ export default function FullList({ recruitmentData, rentalData, initialCounts, h
         </div>
         
         <div className="space-y-2 text-sm flex-grow">
+          {visibleColumns.includes('gender') && (
+            <div className="flex items-center justify-between bg-gray-50 p-2 rounded">
+              <span className="text-gray-600 font-medium">⚧ الجنس:</span>
+              <span className="text-gray-800 font-semibold">
+                {(() => {
+                  const g = (item.gender || '').toLowerCase();
+                  if (g === 'male' || g === 'm' || g === 'ذكر') return 'ذكر';
+                  if (g === 'female' || g === 'f' || g === 'أنثى' || g === 'انثى') return 'أنثى';
+                  return 'غير محدد';
+                })()}
+              </span>
+            </div>
+          )}
+
           {visibleColumns.includes('phone') && item.phone && (
             <div className="flex items-center justify-between bg-gray-50 p-2 rounded">
               <span className="text-gray-600 font-medium">📱 رقم الجوال:</span>
@@ -1152,6 +1167,20 @@ export default function FullList({ recruitmentData, rentalData, initialCounts, h
             {item.Name}
           </td>
         )}
+        {visibleColumns.includes('gender') && (
+          <td className="px-1 py-2 text-center whitespace-nowrap">
+            {(() => {
+              const g = (item.gender || '').toLowerCase();
+              if (g === 'male' || g === 'm' || g === 'ذكر') {
+                return <span className="inline-block bg-blue-100 text-blue-800 text-xs font-semibold px-2 py-0.5 rounded-full">ذكر</span>;
+              }
+              if (g === 'female' || g === 'f' || g === 'أنثى' || g === 'انثى') {
+                return <span className="inline-block bg-pink-100 text-pink-800 text-xs font-semibold px-2 py-0.5 rounded-full">أنثى</span>;
+              }
+              return <span className="text-gray-400 text-xs">غير محدد</span>;
+            })()}
+          </td>
+        )}
         {visibleColumns.includes('phone') && (
           <td className="px-1 py-2 text-center text-gray-600" dir="ltr">
             {item.phone}
@@ -1267,6 +1296,7 @@ export default function FullList({ recruitmentData, rentalData, initialCounts, h
     const columns = [
       { key: 'id', label: 'الرقم' },
       { key: 'Name', label: 'الاسم' },
+      { key: 'gender', label: 'الجنس' },
       { key: 'phone', label: 'رقم الجوال' },
       { key: 'Country', label: 'الجنسية' },
       { key: 'maritalstatus', label: 'الحالة الاجتماعية' },
@@ -1515,10 +1545,18 @@ const exportToPDF = async () => {
     doc.setFontSize(16);
     doc.text('قائمة العاملات', 150, 20, { align: 'right' });
 
+    const formatGenderLabel = (val?: string | null) => {
+      const g = (val || '').trim().toLowerCase();
+      if (g === 'male' || g === 'm' || g === 'ذكر') return 'ذكر';
+      if (g === 'female' || g === 'f' || g === 'أنثى' || g === 'انثى') return 'أنثى';
+      return 'غير محدد';
+    };
+
     // 📋 الأعمدة (معكوسة للاتجاه العربي)
     const tableColumn = [
       'الرقم',
       'الاسم',
+      'الجنس',
       'رقم الجوال',
       'الجنسية',
       'الحالة الاجتماعية',
@@ -1535,6 +1573,7 @@ const exportToPDF = async () => {
       [
         row.id || 'غير متوفر',
         row.Name || 'غير متوفر',
+        formatGenderLabel(row.gender),
         row.phone || 'غير متوفر',
         row?.office?.Country || 'غير متوفر',
         formatMaritalStatus(row.maritalstatus),
@@ -1646,6 +1685,7 @@ const exportToPDF = async () => {
       worksheet.columns = [
         { header: 'الرقم', key: 'id', width: 15 },
         { header: 'الاسم', key: 'name', width: 20 },
+        { header: 'الجنس', key: 'gender', width: 15 },
         { header: 'رقم الجوال', key: 'phone', width: 15 },
         { header: 'الجنسية', key: 'nationality', width: 15 },
         { header: 'الحالة الاجتماعية', key: 'maritalStatus', width: 20 },
@@ -1659,9 +1699,12 @@ const exportToPDF = async () => {
       worksheet.getRow(1).font = { name: 'Amiri', size: 12 };
       worksheet.getRow(1).alignment = { horizontal: 'right' };
       exportData.forEach(row => {
+        const g = (row.gender || '').trim().toLowerCase();
+        const genderLabel = (g === 'male' || g === 'm' || g === 'ذكر') ? 'ذكر' : (g === 'female' || g === 'f' || g === 'أنثى' || g === 'انثى') ? 'أنثى' : 'غير محدد';
         worksheet.addRow({
           id: row.id || 'غير متوفر',
           name: row.Name || 'غير متوفر',
+          gender: genderLabel,
           phone: row.phone || 'غير متوفر',
           nationality: row?.office?.Country || 'غير متوفر',
           maritalStatus: formatMaritalStatus(row.maritalstatus),
@@ -1797,6 +1840,23 @@ const exportToPDF = async () => {
                   <FaSearch className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
                 </div>
                 <ColumnSelector visibleColumns={visibleColumns} setVisibleColumns={setVisibleColumns} />
+                <div className="relative" dir="rtl">
+                  <select
+                    value={statsProfessionGender}
+                    onChange={(e) => {
+                      setStatsProfessionGender(e.target.value as '' | 'male' | 'female' | 'other');
+                      setCurrentPage(1);
+                    }}
+                    className="appearance-none h-10 bg-white border border-gray-300 rounded-md pr-3 pl-9 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-teal-600 cursor-pointer"
+                    dir="rtl"
+                  >
+                    <option value="">الجنس: الكل</option>
+                    <option value="female">أنثى</option>
+                    <option value="male">ذكر</option>
+                    <option value="other">غير محدد</option>
+                  </select>
+                  <ChevronDown className="w-4 h-4 pointer-events-none text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                </div>
                 <button
                   onClick={resetFilters}
                   className="bg-teal-800 py-2 px-4 rounded-lg flex items-center gap-1 hover:bg-teal-900 shrink-0"
@@ -1877,6 +1937,11 @@ const exportToPDF = async () => {
                     {/* <th className="px-4 py-2 text-center whitespace-nowrap">الترتيب</th> */}
                     {visibleColumns.includes('id') && renderFilterableHeader('id', null, 'الرقم')}
                     {visibleColumns.includes('Name') && renderFilterableHeader('Name', null, 'الاسم')}
+                    {visibleColumns.includes('gender') && (
+                      <th className="px-2 py-3 text-center select-none whitespace-nowrap align-top font-semibold">
+                        الجنس
+                      </th>
+                    )}
                     {visibleColumns.includes('phone') && renderFilterableHeader('phone', null, 'رقم الجوال')}
                     {visibleColumns.includes('Country') && renderFilterableHeader('Country', 'Country', 'الجنسية')}
                     {visibleColumns.includes('maritalstatus') && renderFilterableHeader('maritalstatus', null, 'الحالة الاجتماعية')}
@@ -2417,6 +2482,12 @@ export async function getServerSideProps({ req }: any) {
             Country: true,
           },
         },
+        profession: {
+          select: {
+            name: true,
+            gender: true,
+          },
+        },
       },
       orderBy: { displayOrder: "desc" },
       take: pageSize,
@@ -2432,6 +2503,12 @@ export async function getServerSideProps({ req }: any) {
           select: {
             office: true,
             Country: true,
+          },
+        },
+        profession: {
+          select: {
+            name: true,
+            gender: true,
           },
         },
       },
@@ -2454,6 +2531,7 @@ export async function getServerSideProps({ req }: any) {
       return {
         id: homemaid.id,
         Name: homemaid.Name || "",
+        gender: homemaid.gender || null,
         homemaidId: homemaid.id,
         phone: homemaid.phone || "",
         maritalstatus: homemaid.maritalstatus || "",
@@ -2470,6 +2548,12 @@ export async function getServerSideProps({ req }: any) {
               Country: homemaid.office.Country || "",
             }
           : { office: "", Country: "" },
+        profession: homemaid.profession
+          ? {
+              name: homemaid.profession.name || "",
+              gender: homemaid.profession.gender || null,
+            }
+          : null,
       };
     };
 

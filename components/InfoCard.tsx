@@ -4,11 +4,12 @@ import { Calendar, Clock } from 'lucide-react';
 import VisaSelector from './VisaSelector';
 import CityAutocomplete from './CityAutocomplete';
 import SaudiCityAutocomplete from './SaudiCityAutocomplete';
+import HijriBirthDateInput from './HijriBirthDateInput';
 
 interface InfoCardProps {
   id?: string;
   title: string;
-  data: { label: string; value: string | JSX.Element | ((editMode: boolean) => JSX.Element); fieldType?: 'visa' | 'file' | 'city' | 'saudiCity' | 'phone'; rawValue?: string }[];
+  data: { label: string; value: string | JSX.Element | ((editMode: boolean) => JSX.Element); fieldType?: 'visa' | 'file' | 'city' | 'saudiCity' | 'phone' | 'hijriDate'; rawValue?: string }[];
   gridCols?: number;
   actions?: { label: string; type: 'primary' | 'secondary'; onClick: () => void; disabled?: boolean }[];
   editable?: boolean;
@@ -366,7 +367,15 @@ export default function InfoCard({ id, title, data, gridCols = 1, actions = [], 
         {data.map((item, index) => (
           <div key={index} className="flex flex-col gap-2">
             <label className="text-base text-right">{item.label}</label>
-            {editable && editMode && (item.label.includes('تاريخ') && !item.label.includes('تاريخ ووقت')) ? (
+            {editable && editMode && item.fieldType === 'hijriDate' ? (
+              <div className="flex flex-col">
+                <HijriBirthDateInput
+                  value={formData[item.label] || ''}
+                  onChange={(val) => handleInputChange(item.label, val)}
+                />
+                {errors[item.label] && <span className="text-red-600 text-sm text-right">{errors[item.label]}</span>}
+              </div>
+            ) : editable && editMode && (item.label.includes('تاريخ') && !item.label.includes('تاريخ ووقت')) ? (
               <div className="flex flex-col">
                 <input
                   type="date"
@@ -582,6 +591,12 @@ export default function InfoCard({ id, title, data, gridCols = 1, actions = [], 
                 />
                 {errors[item.label] && <span className="text-red-600 text-sm text-right">{errors[item.label]}</span>}
               </div>
+            ) : item.fieldType === 'hijriDate' ? (
+              <HijriBirthDateInput
+                value={typeof item.value === 'string' ? item.value : item.rawValue || ''}
+                onChange={() => {}}
+                readOnly
+              />
             ) : (
               <div className="border border-gray-300 rounded-md p-2 text-base text-right min-h-[42px]">
                 {typeof item.value === 'string' 

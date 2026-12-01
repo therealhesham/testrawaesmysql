@@ -9,17 +9,19 @@ saudiEmbassyApproval
 
 import { useRouter } from 'next/router';
 import Link from 'next/link';
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, useContext } from 'react';
+import SidebarContext from 'context/SidebarContext';
 import InfoCard from 'components/InfoCard';
 import OrderNotFound from 'components/OrderNotFound';
 import ContractElapsedBadge from 'components/ContractElapsedBadge';
+import OrderActivityTimeline, { OrderActivityLogItem } from 'components/OrderActivityTimeline';
 import VisaModal, { VisaData } from 'components/VisaModal';
 import Head from 'next/head';
 import OrderStepper from 'components/OrderStepper';
 import ErrorModal from 'components/ErrorModal';
 import { CheckCircleIcon } from '@heroicons/react/solid';
 import { CashIcon, CreditCardIcon, CurrencyDollarIcon } from '@heroicons/react/outline';
-import { Calendar, AlarmClock, ArrowRight, Upload, FileText, Trash2, CheckCircle, Clock, AlertTriangle, X, Plane } from 'lucide-react';
+import { Calendar, AlarmClock, ArrowRight, Upload, FileText, Trash2, CheckCircle, Clock, AlertTriangle, X, Plane, PlusCircle } from 'lucide-react';
 import { FaCog, FaTimes, FaUserCog, FaFileInvoiceDollar } from 'react-icons/fa';
 import Layout from 'example/containers/Layout';
 import { DateInputField, TimeInputField } from 'components/admin/DateTimeInputs';
@@ -44,8 +46,18 @@ export interface OrderTicketDetail {
   createdAt: string | null;
 }
 
+export interface StickyNoteItem {
+  id: string;
+  text: string;
+  color?: string;
+  user?: string;
+  createdAt?: string;
+}
+
 interface OrderData {
   orderId: string;
+  stickyNotes?: StickyNoteItem[];
+  activityLogs?: OrderActivityLogItem[];
   clientInfo: { id?: string; name: string; phone: string; email: string; dateofbirth?: string | null };
   homemaidInfo: { id: string; name: string; passportNumber: string; nationality: string; externalOffice: string };
   applicationInfo: { applicationDate: string; applicationTime: string };
@@ -564,6 +576,102 @@ export default function TrackOrder() {
   const accountingContractInputRef = useRef<HTMLInputElement>(null);
   const accountingOrderDocInputRef = useRef<HTMLInputElement>(null);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const [showStickyNoteModal, setShowStickyNoteModal] = useState(false);
+  const [stickyNoteText, setStickyNoteText] = useState('');
+  const [savingStickyNote, setSavingStickyNote] = useState(false);
+  const { isSidebarOpen } = useContext(SidebarContext);
+  const [windowWidth, setWindowWidth] = useState<number>(0);
+
+  useEffect(() => {
+    const updateWidth = () => setWindowWidth(window.innerWidth);
+    updateWidth();
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, []);
+
+  const MAX_STICKY_NOTES = 2;
+  const MAX_STICKY_NOTE_LENGTH = 180;
+  const canFloatTimelineLeft = !isSidebarOpen && windowWidth >= 1700;
+  const stickyNotesCount = orderData?.stickyNotes?.length || 0;
+  const isStickyNotesLimitReached = stickyNotesCount >= MAX_STICKY_NOTES;
+
+  const handleAddStickyNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = stickyNoteText.trim();
+    if (!trimmed || !id) return;
+    if (isStickyNotesLimitReached) {
+      setShowErrorModal({
+        isOpen: true,
+        title: 'تنبيه',
+        message: 'الحد الأقصى للملاحظات على الطلب هو ملاحظتين فقط',
+      });
+      return;
+    }
+    if (trimmed.length > MAX_STICKY_NOTE_LENGTH) {
+      setShowErrorModal({
+        isOpen: true,
+        title: 'تنبيه',
+        message: `يجب ألا يتجاوز نص الملاحظة ${MAX_STICKY_NOTE_LENGTH} حرفاً`,
+      });
+      return;
+    }
+    setSavingStickyNote(true);
+    try {
+      const res = await fetch(`/api/track_order/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          section: 'stickyNote',
+          updatedData: {
+            action: 'add',
+            text: trimmed,
+            color: 'yellow',
+          },
+        }),
+      });
+      const resData = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(resData?.error || 'فشل في حفظ الملاحظة');
+      setStickyNoteText('');
+      setShowStickyNoteModal(false);
+      await fetchOrderData();
+    } catch (err: any) {
+      setShowErrorModal({
+        isOpen: true,
+        title: 'خطأ',
+        message: err?.message || 'حدث خطأ أثناء حفظ الملاحظة',
+      });
+    } finally {
+      setSavingStickyNote(false);
+    }
+  };
+
+  const handleDeleteStickyNote = async (noteId: string) => {
+    if (!id) return;
+    setUpdating(true);
+    try {
+      const res = await fetch(`/api/track_order/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          section: 'stickyNote',
+          updatedData: {
+            action: 'delete',
+            noteId,
+          },
+        }),
+      });
+      if (!res.ok) throw new Error('فشل في حذف الملاحظة');
+      await fetchOrderData();
+    } catch (err: any) {
+      setShowErrorModal({
+        isOpen: true,
+        title: 'خطأ',
+        message: err?.message || 'حدث خطأ أثناء حذف الملاحظة',
+      });
+    } finally {
+      setUpdating(false);
+    }
+  };
   const [isAccountingEditMode, setIsAccountingEditMode] = useState(false);
 
   // ملف التذكرة المؤقت في قسم الوجهات - يُرفع مع البيانات عند الضغط على حفظ
@@ -2334,7 +2442,7 @@ export default function TrackOrder() {
 
   return (
     <Layout>
-      <div className={`min-h-screen ${Style['tajawal-regular']}`} dir="rtl">
+      <div className={`min-h-screen ${Style['tajawal-regular']}`} style={{ overflowX: 'clip' }} dir="rtl">
         <Head>
           <title>تتبع الطلب</title>
         </Head>
@@ -2354,7 +2462,7 @@ export default function TrackOrder() {
           </div>
 
           {/* أيقونة الإعدادات مع القائمة المنسدلة */}
-          <div className="flex justify-end mb-8 relative">
+          <div className="flex justify-end mb-4 relative">
             <div className="relative">
               <button
                 onClick={() => setShowSettingsMenu(!showSettingsMenu)}
@@ -2440,12 +2548,78 @@ export default function TrackOrder() {
             </div>
           </div>
 
+          <div className="relative">
+          {/* الملاحظات اللاصقة (Sticky Notes) بحد أقصى ملاحظتين في الفراغ يمين ويسار "تتبع الطلب" بدون تغطية أي عنصر */}
+          {orderData.stickyNotes && orderData.stickyNotes.length > 0 && (() => {
+            const notes = orderData.stickyNotes.slice(0, MAX_STICKY_NOTES);
+            const rightNote = notes[0];
+            const leftNote = notes[1];
+
+            const renderStickyCard = (note: StickyNoteItem, idx: number) => {
+              const dateStr = note.createdAt
+                ? new Date(note.createdAt).toLocaleDateString('en-CA')
+                : '';
+              const textLen = (note.text || '').length;
+              const textSizeClass =
+                textLen <= 70
+                  ? 'text-xs leading-snug'
+                  : textLen <= 125
+                  ? 'text-[11px] leading-snug'
+                  : 'text-[10px] leading-tight';
+
+              return (
+                <div
+                  key={note.id}
+                  className={`relative group border rounded-md p-2.5 pt-3 shadow-md transition-transform duration-200 hover:rotate-0 w-60 bg-amber-100 border-amber-300 text-amber-950 ${
+                    idx % 2 === 0 ? '-rotate-1' : 'rotate-1'
+                  }`}
+                >
+                  <span
+                    className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-10 h-2.5 rounded-sm bg-amber-300/70"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteStickyNote(note.id)}
+                    title="حذف الملاحظة"
+                    className="opacity-0 group-hover:opacity-100 transition-opacity absolute top-1 left-1 w-4 h-4 rounded-full bg-white/70 hover:bg-red-500 hover:text-white text-gray-600 flex items-center justify-center text-[11px] font-bold"
+                  >
+                    ×
+                  </button>
+                  <p className={`${textSizeClass} font-medium break-words whitespace-pre-wrap max-h-[68px] overflow-y-auto`}>
+                    {note.text}
+                  </p>
+                  <div className="flex items-center justify-between gap-2 mt-1.5 pt-1 border-t border-black/10 text-[10px] opacity-75">
+                    <span>{note.user || 'موظف'}</span>
+                    <span dir="ltr">{dateStr}</span>
+                  </div>
+                </div>
+              );
+            };
+
+            return (
+              <div className="mb-4 flex flex-wrap justify-center gap-3 lg:mb-0 lg:block" dir="rtl">
+                {rightNote && (
+                  <div className="lg:absolute lg:-top-7 lg:right-[14%] z-20">
+                    {renderStickyCard(rightNote, 0)}
+                  </div>
+                )}
+                {leftNote && (
+                  <div className="lg:absolute lg:-top-7 lg:left-[14%] z-20">
+                    {renderStickyCard(leftNote, 1)}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           <OrderStepper 
             status={orderData.bookingStatus} 
             onStepClick={handleStepClick} 
             reason={orderData.reasonOfCancellation}
           />
+          </div>
 
+          <div className="relative">
           <div className={(orderData.bookingStatus === 'cancelled' || orderData.bookingStatus === 'عقد ملغي') ? 'opacity-60 pointer-events-none grayscale relative' : ''}>
 
           <InfoCard
@@ -2454,7 +2628,7 @@ export default function TrackOrder() {
               { label: 'اسم العميل', value: valOrEmpty(orderData.clientInfo.name) },
               { label: 'رقم الهاتف', value: valOrEmpty(orderData.clientInfo.phone), fieldType: 'phone' },
               { label: 'البريد الإلكتروني', value: valOrEmpty(orderData.clientInfo.email) },
-              { label: 'تاريخ الميلاد', value: valOrEmpty(orderData.clientInfo.dateofbirth ? new Date(orderData.clientInfo.dateofbirth).toISOString().split('T')[0] : '') },
+              { label: 'تاريخ الميلاد', value: valOrEmpty(orderData.clientInfo.dateofbirth ? new Date(orderData.clientInfo.dateofbirth).toISOString().split('T')[0] : ''), fieldType: 'hijriDate' },
               { label: 'رقم الطلب', value: orderData.orderId },
             ]}
             gridCols={3}
@@ -4098,6 +4272,27 @@ export default function TrackOrder() {
             )}
           </section>
           </div>
+          <div
+            className={canFloatTimelineLeft ? '' : 'mt-6'}
+            style={
+              canFloatTimelineLeft
+                ? {
+                    position: 'absolute',
+                    top: 0,
+                    left: '-236px',
+                    width: '224px',
+                  }
+                : undefined
+            }
+          >
+            <OrderActivityTimeline
+              logs={orderData.activityLogs || []}
+              onAddNoteClick={() => setShowStickyNoteModal(true)}
+              stickyNotesCount={stickyNotesCount}
+              maxStickyNotes={MAX_STICKY_NOTES}
+            />
+          </div>
+          </div>
         </main>
 
         {/* Feedback when order reaches receipt stage - يظهر فقط عند وجود ملف استلام */}
@@ -5033,6 +5228,68 @@ export default function TrackOrder() {
                     className="px-5 py-2 bg-teal-800 hover:bg-teal-900 text-white rounded-lg text-xs font-bold shadow-sm disabled:opacity-50 transition-colors"
                   >
                     {isSubmittingAirportEscape ? 'جاري الحفظ...' : 'تأكيد وحفظ البلاغ'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+        {/* نافذة إضافة ملاحظة لاصقة (Sticky Note) */}
+        {showStickyNoteModal && (
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4" dir="rtl">
+            <div className="bg-white rounded-xl shadow-2xl w-full max-w-md p-5 border border-gray-200">
+              <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
+                <h3 className="text-lg font-bold text-gray-800">إضافة ملاحظة على الطلب #{orderData.orderId}</h3>
+                <button
+                  type="button"
+                  onClick={() => setShowStickyNoteModal(false)}
+                  className="text-gray-400 hover:text-gray-600 p-1"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <form onSubmit={handleAddStickyNote} className="space-y-4">
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-sm font-medium text-gray-700">نص الملاحظة</label>
+                    <span
+                      dir="ltr"
+                      className={`text-xs font-semibold ${
+                        stickyNoteText.length >= MAX_STICKY_NOTE_LENGTH
+                          ? 'text-red-600'
+                          : stickyNoteText.length >= MAX_STICKY_NOTE_LENGTH - 15
+                          ? 'text-amber-600'
+                          : 'text-gray-400'
+                      }`}
+                    >
+                      {stickyNoteText.length} / {MAX_STICKY_NOTE_LENGTH}
+                    </span>
+                  </div>
+                  <textarea
+                    rows={3}
+                    required
+                    maxLength={MAX_STICKY_NOTE_LENGTH}
+                    value={stickyNoteText}
+                    onChange={(e) => setStickyNoteText(e.target.value.slice(0, MAX_STICKY_NOTE_LENGTH))}
+                    placeholder={`اكتب الملاحظة اللاصقة هنا (بحد أقصى ${MAX_STICKY_NOTE_LENGTH} حرف)...`}
+                    className="w-full border border-gray-300 rounded-lg p-3 text-sm text-right bg-white focus:outline-none focus:border-teal-700"
+                    autoFocus
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
+                  <button
+                    type="button"
+                    onClick={() => setShowStickyNoteModal(false)}
+                    className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-bold"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingStickyNote || !stickyNoteText.trim()}
+                    className="px-5 py-2 bg-teal-800 hover:bg-teal-900 text-white rounded-lg text-xs font-bold shadow-sm disabled:opacity-50"
+                  >
+                    {savingStickyNote ? 'جاري الحفظ...' : 'حفظ الملاحظة'}
                   </button>
                 </div>
               </form>

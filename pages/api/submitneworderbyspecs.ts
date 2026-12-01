@@ -200,7 +200,18 @@ export default async function handler(
           homemaidId: homemaidId ? Number(homemaidId) : null,
           },
         });
-      }
+      await prisma.systemUserLogs.create({
+        data: {
+          userId: Number(userId),
+          actionType: "create",
+          beneficiary: ClientName || "order",
+          BeneficiaryId: result.id,
+          pageRoute: "/admin/order-form",
+          action: `تسجيل طلب جديد حسب المواصفات رقم ${result.id}`,
+          details: `تم إنشاء طلب رقم ${result.id} للعميل ${ClientName || ""}`,
+        },
+      });
+    }
     } catch (error: any) {
       console.error("Error creating log:", error);
     }

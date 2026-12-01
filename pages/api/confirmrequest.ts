@@ -44,10 +44,20 @@ export default async function handler(
         Order: { connect: { id } },
       },
     });
-    // eventBus.emit('ACTION', {
-    //     type: 'تأكيد طلب ' + waiter.id,
-    //     userId: Number(token.id),
-    //   });   
+    const tokenId = Number((token as any)?.id);
+    if (tokenId && !isNaN(tokenId)) {
+      await prisma.systemUserLogs.create({
+        data: {
+          userId: tokenId,
+          actionType: "create",
+          beneficiary: SponsorName || HomemaidName || "order",
+          BeneficiaryId: waiter.id,
+          pageRoute: "/admin/neworders",
+          action: `قبول واعتماد الطلب رقم ${waiter.id}`,
+          details: `تم قبول الطلب القادم من الموقع للعميل (${SponsorName || "غير محدد"})`,
+        },
+      });
+    }
     // Return the updated order with the newly created arrival
     res.status(200).json(waiter);
   } catch (error) {

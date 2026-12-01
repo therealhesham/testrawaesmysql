@@ -31,6 +31,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         id: true,
         HomeMaid: {
           select: {
+            gender: true,
             profession: {
               select: {
                 gender: true,
@@ -46,7 +47,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     let otherCount = 0;
 
     for (const order of orders) {
-      const genderRaw = order.HomeMaid?.profession?.gender;
+      const genderRaw = order.HomeMaid?.gender ?? order.HomeMaid?.profession?.gender;
       const g = (genderRaw ?? "").trim().toLowerCase();
       
       if (g === "male" || g === "m" || g === "ذكر") {

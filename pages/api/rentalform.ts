@@ -190,6 +190,11 @@ await prisma.neworder.delete({where:{id:newOrder.id}})
     if (userId) {
       eventBus.emit('ACTION', {
         type: `إنشاء طلب إيجار جديد رقم ${newOrder.id} - العميل: ${formData.customerName}`,
+        actionType: 'create',
+        BeneficiaryId: newOrder.id,
+        beneficiary: formData.customerName || 'order',
+        pageRoute: '/admin/rentalform',
+        details: `إنشاء طلب إيجار جديد رقم ${newOrder.id}`,
         userId: userId,
       });
     }

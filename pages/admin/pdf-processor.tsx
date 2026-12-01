@@ -1713,6 +1713,13 @@ const handleSave = async () => {
       missingFields.push('المهنة');
     }
 
+    // التحقق من الجنس
+    const extractedGender = findFieldValue(['gender', 'Gender', 'sex', 'Sex'], jsonResponse);
+    const normalizedExtractedGender = String(extractedGender || '').trim().toLowerCase();
+    if (!['male', 'female', 'm', 'f', 'ذكر', 'أنثى', 'انثى'].includes(normalizedExtractedGender)) {
+      missingFields.push('الجنس');
+    }
+
     // التحقق من بيانات الجواز
     const passportNumber = findFieldValue(['PassportNumber', 'passport_number', 'passportNumber', 'passport', 'Passport', 'PASSPORT_NUMBER', 'Passportnumber'], jsonResponse);
     if (checkRequiredField(passportNumber, 'Passportnumber', 'رقم الجواز')) missingFields.push('رقم الجواز');
@@ -2796,6 +2803,7 @@ const handleSave = async () => {
                                 const languagesInfo: [string, any][] = [];
                                 const otherInfo: [string, any][] = [];
                                 let jobFieldEntry: [string, any] | null = null;
+                                let genderFieldEntry: [string, any] | null = null;
 
                                 allEntries.forEach(([key, value]) => {
                                   // تخطي جميع حقول المكتب من العرض (يتم اختيارها من السكشن المخصص)
@@ -2906,6 +2914,16 @@ const handleSave = async () => {
                                     } else if (!jobFieldEntry[1] && value) {
                                       // إذا كان الحقل السابق فارغاً وهذه القيمة موجودة، استخدمها
                                       jobFieldEntry = ['job_title', value];
+                                    }
+                                    return;
+                                  }
+
+                                  // جمع حقل الجنس (gender/sex)
+                                  if (normalizedKey === 'gender' || normalizedKey === 'sex') {
+                                    if (!genderFieldEntry || (!genderFieldEntry[1] && value)) {
+                                      const v = String(value || '').trim().toLowerCase();
+                                      const normalizedG = (v === 'male' || v === 'm' || v === 'ذكر') ? 'male' : (v === 'female' || v === 'f' || v === 'أنثى' || v === 'انثى') ? 'female' : value;
+                                      genderFieldEntry = ['gender', normalizedG];
                                     }
                                     return;
                                   }
@@ -3090,6 +3108,13 @@ const handleSave = async () => {
                                 } else {
                                   // إذا لم يكن موجوداً في البيانات، أضفه كحقل فارغ
                                   personalInfo.push(['job_title', '']);
+                                }
+
+                                // إضافة حقل الجنس (genderFieldEntry) في personalInfo
+                                if (genderFieldEntry && genderFieldEntry[1]) {
+                                  personalInfo.push(genderFieldEntry);
+                                } else {
+                                  personalInfo.push(['gender', '']);
                                 }
 
                                 // تجميع جميع الحقول بالترتيب المطلوب
@@ -3348,6 +3373,10 @@ const handleSave = async () => {
                                     'Profession': 'المهنة',
                                     'job': 'المهنة',
                                     'Job': 'المهنة',
+                                    'gender': 'الجنس',
+                                    'Gender': 'الجنس',
+                                    'sex': 'الجنس',
+                                    'Sex': 'الجنس',
                                   };
                                   
                                   // البحث عن الترجمة (مع مراعاة الحالة)
@@ -3374,6 +3403,54 @@ const handleSave = async () => {
                                     </td>
                                     <td className="border border-gray-200 px-4 py-3 text-gray-700">
   {isEditing ? (
+    // ---------------------------------------------------------
+    // 0. تعديل الجنس (Gender)
+    // ---------------------------------------------------------
+    (key === 'gender' || key === 'Gender' || key === 'sex' || key === 'Sex') ? (
+      <div className="flex items-center gap-2">
+        <div className="relative w-full" dir="rtl">
+          <select
+            style={{
+              backgroundImage: 'none',
+              WebkitAppearance: 'none',
+              MozAppearance: 'none',
+              appearance: 'none',
+            }}
+            className="w-full px-3 py-2 pr-3 pl-9 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-right bg-white"
+            dir="rtl"
+            value={editingField?.value ?? ''}
+            onChange={(e) =>
+              setEditingField((prev) =>
+                prev ? { ...prev, value: e.target.value } : prev
+              )
+            }
+          >
+            <option value="">اختر الجنس</option>
+            <option value="female">أنثى</option>
+            <option value="male">ذكر</option>
+          </select>
+          <div className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-gray-400">
+            <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
+              <path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/>
+            </svg>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="px-3 py-1 rounded-md bg-green-600 text-white text-xs hover:bg-green-700 flex-shrink-0"
+          onClick={saveEditingField}
+        >
+          حفظ
+        </button>
+        <button
+          type="button"
+          className="px-2 py-1 rounded-md bg-gray-200 text-gray-800 text-xs hover:bg-gray-300 flex-shrink-0"
+          onClick={cancelEditingField}
+        >
+          إلغاء
+        </button>
+      </div>
+    ) :
     // ---------------------------------------------------------
     // 1. الحالة الأولى: تعديل المهنة (Job Title / Profession)
     // ---------------------------------------------------------
@@ -4013,7 +4090,12 @@ const handleSave = async () => {
       }
       
       // إذا كانت القيمة غير صحيحة، استبدل displayValue بقيمة فارغة للعرض
-      const finalDisplayValue = shouldHideValue ? '' : displayValue;
+      let finalDisplayValue = shouldHideValue ? '' : displayValue;
+      if (key === 'gender' || key === 'Gender' || key === 'sex' || key === 'Sex') {
+        const g = String(finalDisplayValue || '').trim().toLowerCase();
+        if (g === 'male' || g === 'm' || g === 'ذكر') finalDisplayValue = 'ذكر';
+        else if (g === 'female' || g === 'f' || g === 'أنثى' || g === 'انثى') finalDisplayValue = 'أنثى';
+      }
       
       // التحقق من الطول والوزن وإظهار التحذيرات
       const isHeightField = (key === 'height' || key === 'Height');

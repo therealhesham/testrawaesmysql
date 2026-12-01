@@ -1,6 +1,7 @@
 
 import AddClientModal from 'components/AddClientModal';
 import AddNotesModal from 'components/AddNotesModal';
+import HijriBirthDateInput from 'components/HijriBirthDateInput';
 import Style from "styles/Home.module.css";
 import React, { useState, useEffect, useRef } from 'react';
 import { Plus, Search, ChevronDown, Calendar, Filter, FileText, Eye, ChevronRight, ChevronUp, Edit2, Trash2, ArrowRight } from 'lucide-react';
@@ -1221,13 +1222,12 @@ const EditClientModal: React.FC<{
             </select>
           </div>
           <div>
-            <label className="block text-sm font-medium text-text-dark">تاريخ الميلاد</label>
-            <input
-              type="date"
-              name="dateofbirth"
-              value={formData.dateofbirth ? new Date(formData.dateofbirth).toISOString().split('T')[0] : ''}
-              onChange={handleChange}
-              className="w-full bg-gray-50 border border-border-color rounded-md py-2 px-4 text-sm text-text-muted focus:outline-none focus:ring-2 focus:ring-primary-dark"
+            <label className="block text-sm font-medium text-text-dark mb-1">تاريخ الميلاد</label>
+            <HijriBirthDateInput
+              value={formData.dateofbirth}
+              onChange={(val) =>
+                setFormData((prev) => ({ ...prev, dateofbirth: val }))
+              }
             />
           </div>
           <div className="flex justify-end gap-2">

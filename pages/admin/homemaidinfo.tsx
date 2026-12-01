@@ -32,6 +32,7 @@ function HomeMaidInfo() {
   const [professions, setProfessions] = useState<Array<{ id: number; name: string }>>([]);
   const [formData, setFormData] = useState({
     Name: "",
+    gender: "",
     Religion: "",
     professionId: "",
     Nationalitycopy: "",
@@ -807,6 +808,7 @@ function HomeMaidInfo() {
 
       setFormData({
         Name: data.Name || "",
+        gender: data.gender || "",
         Religion: data.Religion || "",
         Nationalitycopy: data.Nationalitycopy || "",
         professionId: data.professionId || "",
@@ -1793,6 +1795,7 @@ function HomeMaidInfo() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {[
               { label: "الاسم", name: "Name", value: formData.Name ,type: "text"},
+              { label: "الجنس", name: "gender", value: formData.gender, type: "select", isGender: true },
               { label: "الديانة", name: "Religion", value: formData.Religion ,type: "select", options: religionOptions},
               { label: "المهنة", name: "professionId", value: formData.professionId, type: "select", isProfession: true },
               { label: "الجنسية", name: "Nationalitycopy", value: formData.Nationalitycopy ,type: "select", isNationality: true},
@@ -1828,6 +1831,11 @@ function HomeMaidInfo() {
                         ? nationalities.map((nat) => <option key={nat.id} value={nat.Country}>{nat.Country}</option>)
                         : field.isProfession
                         ? professions.map((prof) => <option key={prof.id} value={prof.id}>{prof.name}</option>)
+                        : field.isGender
+                        ? [
+                            { value: "female", label: "أنثى" },
+                            { value: "male", label: "ذكر" },
+                          ].map((g) => <option key={g.value} value={g.value}>{g.label}</option>)
                         : field.options?.map((option: string) => <option key={option} value={option}>{option}</option>)
                       }
                     </select>
@@ -1844,6 +1852,8 @@ function HomeMaidInfo() {
                       value={
                         field.isProfession
                           ? professions.find((p) => p.id === Number(field.value))?.name || ""
+                          : field.isGender
+                          ? (field.value === "male" ? "ذكر" : field.value === "female" ? "أنثى" : "غير محدد")
                           : field.value || ""
                       }
                       onChange={field.type === "date" ? handleChangeDate : handleChange}

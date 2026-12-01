@@ -7,6 +7,7 @@ import React from 'react';
 import { EditIcon, TrashIcon } from 'icons';
 import { ArrowRight } from 'lucide-react';
 import { formatSaudiCity, saudiCitiesMap } from 'lib/cityHelper';
+import HijriBirthDateInput from 'components/HijriBirthDateInput';
 
 const ALL_SAUDI_CITIES = Array.from(new Set(Object.values(saudiCitiesMap)));
 
@@ -683,15 +684,10 @@ const arabicRegionMap: { [key: string]: string } = {
                 </div>
                 <div className="flex flex-col">
                   <label className="text-sm text-gray-600 mb-1">تاريخ الميلاد</label>
-                  <input
-                    type="date"
-                    dir="ltr"
-                    className={`p-2 border border-gray-300 rounded-md text-center font-mono focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                      !isEditMode ? 'bg-gray-100 cursor-not-allowed' : ''
-                    }`}
-                    value={clientInfo.dateofbirth ? new Date(clientInfo.dateofbirth).toISOString().split('T')[0] : ''}
-                    onChange={(e) =>
-                      setClientInfo({ ...clientInfo, dateofbirth: e.target.value })
+                  <HijriBirthDateInput
+                    value={clientInfo.dateofbirth}
+                    onChange={(val) =>
+                      setClientInfo({ ...clientInfo, dateofbirth: val })
                     }
                     readOnly={!isEditMode}
                   />

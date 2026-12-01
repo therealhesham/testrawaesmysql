@@ -83,14 +83,44 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   );
 
 try {
+  let bookingUserId: number | null = null;
+  let bookingUserName = 'system';
+  const cookieHeader = req.headers.cookie;
+  if (cookieHeader) {
+    const cookies: { [key: string]: string } = {};
+    cookieHeader.split(';').forEach((cookie) => {
+      const [key, value] = cookie.trim().split('=');
+      if (key && value) cookies[key] = decodeURIComponent(value);
+    });
+    if (cookies.authToken) {
+      const decoded: any = jwtDecode(cookies.authToken);
+      if (decoded?.id) bookingUserId = Number(decoded.id);
+      if (decoded?.username) bookingUserName = decoded.username;
+    }
+  }
+
   await prisma.logs.create({
     data: {
       Details: 'تم حجز العاملة ' + workerId,
       homemaidId: parseInt(workerId),
-      userId: 'system',
+      userId: bookingUserName,
       Status: 'حجز جديد'
     }
-  })
+  });
+
+  if (bookingUserId && !isNaN(bookingUserId)) {
+    await prisma.systemUserLogs.create({
+      data: {
+        userId: bookingUserId,
+        actionType: 'create',
+        beneficiary: 'order',
+        BeneficiaryId: booking.id,
+        pageRoute: '/admin/order-form',
+        action: `تسجيل طلب حجز جديد رقم ${booking.id}`,
+        details: `تم إنشاء حجز للعاملة رقم ${workerId}`,
+      },
+    });
+  }
 } catch (error) {
 
 console.error('Error creating log:', error);

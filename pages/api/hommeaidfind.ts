@@ -169,6 +169,7 @@ console.log(updateData);
       // ✨ بناء كائن التحديث مع كافة الحقول المطلوبة ✨
       const allowedFields = {
         Name: updateFields.Name,
+        gender: updateFields.gender === "" ? null : updateFields.gender,
         Religion: updateFields.Religion,
         Nationalitycopy: updateFields.Nationalitycopy,
         maritalstatus: updateFields.maritalstatus,

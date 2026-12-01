@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, useRef } from 'react';
 import { X, ChevronDown, CheckCircle } from 'lucide-react';
 import Select from 'react-select';
+import HijriBirthDateInput from './HijriBirthDateInput';
 
 const clientCityOptions: Array<{ value: string; label: string }> = [
   { value: 'Baha', label: 'الباحة' },
@@ -746,13 +747,9 @@ const AddClientModal = ({ isOpen, onClose, onSuccess }: AddClientModalProps) => 
               </div>
               <div className="space-y-2">
                 <label htmlFor="dateofbirth" className="block text-sm font-medium text-text-dark">تاريخ الميلاد </label>
-                <input
-                  type="date"
-                  id="dateofbirth"
-                  name="dateofbirth"
+                <HijriBirthDateInput
                   value={formData.dateofbirth}
-                  onChange={handleInputChange}
-                  className="w-full bg-background-light border border-border-color rounded-md py-2 px-4 text-sm text-text-dark"
+                  onChange={(val) => setFormData((prev) => ({ ...prev, dateofbirth: val }))}
                 />
               </div>
               <div className="space-y-2">

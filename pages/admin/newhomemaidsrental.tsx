@@ -3,7 +3,7 @@ import type { GetServerSideProps } from 'next';
 import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { FaUser, FaGraduationCap, FaBriefcase, FaTools, FaDollarSign, FaFileAlt, FaMagic } from 'react-icons/fa';
-import { Calendar } from 'lucide-react';
+import { Calendar, ChevronDown } from 'lucide-react';
 import Layout from 'example/containers/Layout';
 import Style from 'styles/Home.module.css';
 import { jwtDecode } from 'jwt-decode';
@@ -26,6 +26,7 @@ const AddWorkerForm: React.FC<Props> = ({ error }) => {
 
   const [formData, setFormData] = useState({
     name: '',
+    gender: 'female',
     religion: '',
     nationality: '',
     maritalStatus: '',
@@ -239,6 +240,7 @@ const handleHomemaidImageChange = async (
 
     const requiredFields: Array<{ id: keyof typeof formData; label: string }> = [
       { id: 'name', label: 'الاسم' },
+      { id: 'gender', label: 'الجنس' },
       { id: 'religion', label: 'الديانة' },
       { id: 'nationality', label: 'الجنسية' },
       { id: 'maritalStatus', label: 'الحالة الاجتماعية' },
@@ -393,6 +395,7 @@ const handleHomemaidImageChange = async (
       console.log('API response:', result);
       setFormData({
         name: '',
+        gender: 'female',
         religion: '',
         nationality: '',
         maritalStatus: '',
@@ -671,6 +674,7 @@ const handleHomemaidImageChange = async (
   onClick={() => {
     setFormData({
       name: '',
+      gender: 'female',
       religion: '',
       nationality: '',
       maritalStatus: '',
@@ -754,6 +758,23 @@ const handleHomemaidImageChange = async (
                         className={`border ${errors.name ? 'border-red-500' : 'border-gray-300'} rounded-md p-2 text-sm bg-gray-50 text-right`}
                       />
                       {errors.name && <p className="text-red-500 text-xs mt-1">{errors.name}</p>}
+                    </div>
+                    <div className="flex flex-col">
+                      <label htmlFor="gender" className="text-gray-500 text-sm mb-1">الجنس <span className="text-red-500">*</span></label>
+                      <div className="relative" dir="rtl">
+                        <select
+                          id="gender"
+                          value={formData.gender}
+                          onChange={handleChange}
+                          className={`w-full appearance-none border ${errors.gender ? 'border-red-500' : 'border-gray-300'} rounded-md p-2 pr-3 pl-9 text-sm bg-gray-50 text-right`}
+                          dir="rtl"
+                        >
+                          <option value="female">أنثى</option>
+                          <option value="male">ذكر</option>
+                        </select>
+                        <ChevronDown className="w-4 h-4 pointer-events-none text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      </div>
+                      {errors.gender && <p className="text-red-500 text-xs mt-1">{errors.gender}</p>}
                     </div>
                    <div className="flex flex-col">
                       <label htmlFor="religion" className="text-gray-500 text-sm mb-1">الديانة <span className="text-red-500">*</span></label>

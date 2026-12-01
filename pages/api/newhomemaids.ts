@@ -63,6 +63,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   
 const {
   name,
+  gender,
   nationality,
   religion,
   passport,
@@ -180,6 +181,7 @@ if (passport) {
 const newHomemaid = await prisma.homemaid.create({
   data: {
     Name: name || '',
+    gender: gender || null,
     Passportphoto: passportcopy || '',  
     Nationalitycopy: nationality || '',
     Religion: religion || '',

@@ -293,8 +293,112 @@ console.log(id)
         (isCancelled ? (order as any).cancelledOrders?.[0]?.HomeMaid : null) ||
         (isRejected ? (order as any).rejectedOrders?.[0]?.HomeMaid : null);
 
+      const rawSystemLogs = await prisma.systemUserLogs.findMany({
+        where: {
+          AND: [
+            {
+              OR: [
+                { BeneficiaryId: Number(id) },
+                { pageRoute: { contains: `/track_order/${id}` } },
+                { action: { contains: `رقم ${id}` } },
+                { action: { contains: `#${id}` } },
+              ],
+            },
+            {
+              OR: [
+                { actionType: null },
+                { actionType: { not: 'view' } },
+              ],
+            },
+          ],
+        },
+        include: {
+          user: {
+            select: { id: true, username: true },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      });
+
+      const orderIdNum = Number(id);
+      const idBoundaryRegex = new RegExp(`(?:رقم\\s*|#|الطلب\\s+)${orderIdNum}(?!\\d)`);
+      const activityLogs = rawSystemLogs
+        .filter(
+          (log) =>
+            log.BeneficiaryId === orderIdNum ||
+            (log.pageRoute && log.pageRoute.includes(`/track_order/${id}`)) ||
+            (log.action && idBoundaryRegex.test(log.action))
+        )
+        .map((log) => ({
+        id: log.id,
+        actionType: log.actionType || 'update',
+        action: log.action || '',
+        details: log.details || '',
+        userName: log.user?.username || 'النظام',
+        createdAt: log.createdAt ? log.createdAt.toISOString() : null,
+      }));
+
+      // جلب السجلات المكملة من جدول logs (مفيد عند فشل systemUserLogs بسبب طول النص سابقاً أو لأحداث العاملة المرتبطة بالطلب)
+      if (order.HomemaidId) {
+        const maidOrderLogs = await prisma.logs.findMany({
+          where: {
+            homemaidId: order.HomemaidId,
+            Details: { contains: `${orderIdNum}` },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 50,
+        });
+
+        for (const mLog of maidOrderLogs) {
+          if (!mLog.Details || !idBoundaryRegex.test(mLog.Details)) continue;
+          const mTime = mLog.createdAt ? mLog.createdAt.getTime() : 0;
+          const alreadyExists = activityLogs.some((a) => {
+            if (!a.createdAt || !mTime) return false;
+            return Math.abs(new Date(a.createdAt).getTime() - mTime) <= 5000;
+          });
+          if (!alreadyExists) {
+            activityLogs.push({
+              id: -100000 - mLog.id,
+              actionType: 'update',
+              action: mLog.Details.replace(/^تم تعديل قسم\s*"([^"]+)"/, 'تعديل قسم "$1"'),
+              details: '',
+              userName: mLog.userId || 'النظام',
+              createdAt: mLog.createdAt ? mLog.createdAt.toISOString() : null,
+            });
+          }
+        }
+      }
+
+      if (order.createdAt) {
+        const hasCreateLog = activityLogs.some(
+          (l) =>
+            !l.action.includes('ملاحظة') &&
+            (l.action.includes('تسجيل طلب جديد') ||
+              l.action.includes('إنشاء الطلب') ||
+              l.action.includes('قبول واعتماد الطلب') ||
+              l.action.includes('طلب حجز جديد') ||
+              l.action.includes('طلب إيجار جديد'))
+        );
+        if (!hasCreateLog) {
+          activityLogs.push({
+            id: -order.id,
+            actionType: 'create',
+            action: `إنشاء الطلب #${order.id}`,
+            details: order.ClientName ? `العميل: ${order.ClientName}` : '',
+            userName: 'النظام',
+            createdAt: order.createdAt.toISOString(),
+          });
+        }
+      }
+
+      const rawCommNotes = Array.isArray((order as any).communicationNotes) ? (order as any).communicationNotes : [];
+      const stickyNotes = rawCommNotes.filter((n: any) => n && n.isSticky === true);
+
       const orderData = {
         orderId: order.id,
+        stickyNotes,
+        activityLogs,
         bookingStatus: order.bookingstatus,
         clientInfo: {
           id: order.client?.id.toString() || 'N/A',
@@ -690,6 +794,86 @@ const cookieHeader = req.headers.cookie;
         }
 
         return res.status(200).json({ success: true });
+      }
+
+      // معالجة إضافة أو حذف الملاحظات اللاصقة (Sticky Notes)
+      if (section === 'stickyNote') {
+        const existingNotes = Array.isArray((order as any).communicationNotes)
+          ? [...((order as any).communicationNotes as any[])]
+          : [];
+        const noteAction = updatedData?.action || 'add';
+        const pageRoute = req.headers.referer || `/admin/track_order/${id}`;
+
+        if (noteAction === 'delete') {
+          const targetNoteId = String(updatedData?.noteId || '');
+          const removedNote = existingNotes.find((n: any) => String(n?.id) === targetNoteId);
+          const nextNotes = existingNotes.filter((n: any) => String(n?.id) !== targetNoteId);
+
+          await prisma.neworder.update({
+            where: { id: Number(id) },
+            data: { communicationNotes: nextNotes },
+          });
+
+          if (removedNote) {
+            await logToSystemLogs(
+              userId,
+              'delete',
+              `حذف ملاحظة على الطلب #${id}`,
+              order.ClientName || 'order',
+              Number(id),
+              pageRoute,
+              removedNote.text || ''
+            );
+          }
+
+          return res.status(200).json({
+            success: true,
+            stickyNotes: nextNotes.filter((n: any) => n && n.isSticky === true),
+          });
+        }
+
+        const existingStickyNotes = existingNotes.filter((n: any) => n && n.isSticky === true);
+        if (existingStickyNotes.length >= 2) {
+          return res.status(400).json({ error: 'الحد الأقصى للملاحظات على الطلب هو ملاحظتين فقط' });
+        }
+
+        const text = String(updatedData?.text || '').trim();
+        if (!text) {
+          return res.status(400).json({ error: 'نص الملاحظة مطلوب' });
+        }
+        if (text.length > 180) {
+          return res.status(400).json({ error: 'يجب ألا يتجاوز نص الملاحظة 180 حرف' });
+        }
+        const color = String(updatedData?.color || 'yellow');
+        const newNote = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          text,
+          color,
+          user: (token as any)?.username || 'موظف',
+          createdAt: new Date().toISOString(),
+          isSticky: true,
+        };
+        const nextNotes = [...existingNotes, newNote];
+
+        await prisma.neworder.update({
+          where: { id: Number(id) },
+          data: { communicationNotes: nextNotes },
+        });
+
+        await logToSystemLogs(
+          userId,
+          'note',
+          `إضافة ملاحظة على الطلب #${id}`,
+          order.ClientName || 'order',
+          Number(id),
+          pageRoute,
+          text
+        );
+
+        return res.status(200).json({
+          success: true,
+          stickyNotes: nextNotes.filter((n: any) => n && n.isSticky === true),
+        });
       }
 
       // Handle existing status updates
@@ -1511,22 +1695,42 @@ const cookieHeader = req.headers.cookie;
             
             const clientUpdateData: any = {};
             if (updatedData['البريد الإلكتروني']) {
-              const oldEmail = order.client?.email;
+              const oldEmail = order.client?.email || '';
               clientUpdateData.email = updatedData['البريد الإلكتروني'];
-              changes.push(`البريد الإلكتروني: من "${oldEmail || 'فارغ'}" إلى "${updatedData['البريد الإلكتروني']}"`);
+              if (oldEmail.trim() !== String(updatedData['البريد الإلكتروني']).trim()) {
+                changes.push(`البريد الإلكتروني: من "${oldEmail || 'فارغ'}" إلى "${updatedData['البريد الإلكتروني']}"`);
+              }
             }
             if (updatedData['اسم العميل']) {
-              const oldName = order.client?.fullname;
+              const oldName = order.client?.fullname || '';
               clientUpdateData.fullname = updatedData['اسم العميل'];
               updateData.ClientName = updatedData['اسم العميل'];
-              changes.push(`اسم العميل: من "${oldName || 'فارغ'}" إلى "${updatedData['اسم العميل']}"`);
+              if (oldName.trim() !== String(updatedData['اسم العميل']).trim()) {
+                changes.push(`اسم العميل: من "${oldName || 'فارغ'}" إلى "${updatedData['اسم العميل']}"`);
+              }
             }
             if (updatedData['رقم الهاتف']) {
-              const oldPhone = order.client?.phonenumber;
+              const oldPhone = order.client?.phonenumber || '';
               clientUpdateData.phonenumber = updatedData['رقم الهاتف'];
               updateData.PhoneNumber = updatedData['رقم الهاتف'];
               updateData.clientphonenumber = updatedData['رقم الهاتف'];
-              changes.push(`رقم الهاتف: من "${oldPhone || 'فارغ'}" إلى "${updatedData['رقم الهاتف']}"`);
+              if (oldPhone.trim() !== String(updatedData['رقم الهاتف']).trim()) {
+                changes.push(`رقم الهاتف: من "${oldPhone || 'فارغ'}" إلى "${updatedData['رقم الهاتف']}"`);
+              }
+            }
+            if (Object.prototype.hasOwnProperty.call(updatedData, 'تاريخ الميلاد')) {
+              const rawDob = String(updatedData['تاريخ الميلاد'] ?? '').trim();
+              const oldDob = order.client?.dateofbirth ? order.client.dateofbirth.toISOString().split('T')[0] : '';
+              if (!rawDob || rawDob === 'N/A') {
+                clientUpdateData.dateofbirth = null;
+                if (oldDob) changes.push(`تاريخ الميلاد: من "${oldDob}" إلى "فارغ"`);
+              } else {
+                const parsedDob = new Date(rawDob);
+                if (!isNaN(parsedDob.getTime())) {
+                  clientUpdateData.dateofbirth = parsedDob;
+                  if (oldDob !== rawDob) changes.push(`تاريخ الميلاد: من "${oldDob || 'فارغ'}" إلى "${rawDob}"`);
+                }
+              }
             }
             
             if (Object.keys(clientUpdateData).length > 0) {

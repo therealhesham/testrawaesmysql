@@ -14,6 +14,7 @@ model homemaid {
   weeklyStatusId   weeklyStatus[]
   Nationalitycopy   String?    @db.VarChar(255)
   Name              String?    @db.VarChar(255)
+  gender            String?    @db.VarChar(20)
   Religion          String?    @db.VarChar(255)
   Passportnumber    String?    @db.VarChar(255)
   clientphonenumber String?    @db.VarChar(15)
@@ -357,10 +358,10 @@ model systemUserLogs{
   id            Int       @id @default(autoincrement()) 
 actionType String? @db.VarChar(255)
 beneficiary String? @db.VarChar(255)
-action String? @db.VarChar(255)
+action String? @db.Text
 BeneficiaryId Int?
 pageRoute String? @db.VarChar(255)
-details String? @db.VarChar(255)
+details String? @db.Text
   createdAt  DateTime? @default(now())
   updatedAt  DateTime? @updatedAt
 userId Int

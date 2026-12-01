@@ -115,6 +115,7 @@ export async function buildHomemaidListStats(
       bookingstatus: true,
       HomeMaid: {
         select: {
+          gender: true,
           professionId: true,
           profession: { select: { id: true, name: true, gender: true } },
         },
@@ -160,12 +161,13 @@ export async function buildHomemaidListStats(
       bumpProfession(`id:${pid}`, pid, profName);
     }
 
-    if (pid == null || !prof) {
+    const effectiveGender = maid.gender ?? prof?.gender ?? null;
+    if (!effectiveGender) {
       other += 1;
       continue;
     }
 
-    const bucket = normalizeProfessionGender(prof.gender);
+    const bucket = normalizeProfessionGender(effectiveGender);
     if (bucket === "male") male += 1;
     else if (bucket === "female") female += 1;
     else other += 1;

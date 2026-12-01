@@ -121,26 +121,17 @@ export default async function handler(
 
   const professionGenderVal = typeof professionGender === 'string' ? professionGender : '';
   if (professionGenderVal === 'male') {
-    filters.profession = { is: { gender: { in: MALE_PROFESSION_GENDERS } } };
+    filters.gender = { in: MALE_PROFESSION_GENDERS };
   } else if (professionGenderVal === 'female') {
-    filters.profession = { is: { gender: { in: FEMALE_PROFESSION_GENDERS } } };
+    filters.gender = { in: FEMALE_PROFESSION_GENDERS };
   } else if (professionGenderVal === 'other') {
     const existingAnd = Array.isArray(filters.AND) ? filters.AND : [];
     filters.AND = [
       ...existingAnd,
       {
         OR: [
-          { professionId: null },
-          {
-            profession: {
-              is: {
-                OR: [
-                  { gender: null },
-                  { gender: { notIn: ALL_KNOWN_BIN_GENDERS } },
-                ],
-              },
-            },
-          },
+          { gender: null },
+          { gender: { notIn: ALL_KNOWN_BIN_GENDERS } },
         ],
       },
     ];
@@ -209,6 +200,12 @@ export default async function handler(
             Country: true,
           },
         },
+        profession: {
+          select: {
+            name: true,
+            gender: true,
+          },
+        },
         NewOrder: {
           select: {
             bookingstatus: true,
@@ -251,6 +248,7 @@ export default async function handler(
       return {
         id: homemaid.id,
         Name: homemaid.Name || "",
+        gender: homemaid.gender || null,
         homemaidId: homemaid.id, // Added to match frontend navigation
         phone: homemaid.phone || "",
         maritalstatus: homemaid.maritalstatus || "",
@@ -269,6 +267,12 @@ export default async function handler(
               Country: homemaid.office.Country || "",
             }
           : { office: "", Country: "" },
+        profession: homemaid.profession
+          ? {
+              name: homemaid.profession.name || "",
+              gender: homemaid.profession.gender || null,
+            }
+          : null,
       };
     });
 

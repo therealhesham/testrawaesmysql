@@ -11,6 +11,7 @@ import 'jspdf-autotable';
 import ExcelJS from 'exceljs';
 import Head from 'next/head';
 import ContractElapsedBadge, { formatElapsedSinceContractDate } from 'components/ContractElapsedBadge';
+import { gregorianToHijri, toGregorianYmd } from 'lib/hijriDate';
 import {
   ORDER_STEPPER_VISUAL_STEP_LABELS,
   ORDER_STEPPER_VISUAL_STEP_BOOKING_STATUSES,
@@ -1589,11 +1590,19 @@ const exportedData = async ()=>{
                                           <span className="text-gray-300">|</span>
                                           <span className="flex items-center gap-1" title="الهوية الوطنية"><CreditCard className="w-3.5 h-3.5 text-gray-400" />{booking.client?.nationalId || 'غير متوفر'}</span>
                                           <span className="text-gray-300">|</span>
-                                          <span className="flex items-center gap-1" title="تاريخ ميلاد العميل" dir="ltr">
-                                            <Calendar className="w-3.5 h-3.5 text-gray-400" />
-                                            {booking.client?.dateofbirth
-                                              ? new Date(booking.client.dateofbirth).toISOString().split('T')[0].replace(/-/g, '/')
-                                              : 'غير متوفر'}
+                                          <span className="flex items-center gap-1" title="تاريخ ميلاد العميل">
+                                            <Calendar className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                                            {booking.client?.dateofbirth ? (() => {
+                                              const gYmd = toGregorianYmd(booking.client.dateofbirth);
+                                              const h = gregorianToHijri(gYmd);
+                                              const hStr = h ? `${h.year}/${String(h.month).padStart(2, '0')}/${String(h.day).padStart(2, '0')} هـ` : '';
+                                              return (
+                                                <span className="flex items-center gap-1">
+                                                  {hStr && <span className="text-gray-600 font-medium">{hStr}</span>}
+                                                  <span dir="ltr" className="text-xs text-gray-400">({gYmd.replace(/-/g, '/')} م)</span>
+                                                </span>
+                                              );
+                                            })() : 'غير متوفر'}
                                           </span>
                                         </div>
                                       </td>

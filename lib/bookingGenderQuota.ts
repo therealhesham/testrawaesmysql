@@ -73,6 +73,7 @@ export async function evaluateBookingGenderQuota(
     where: { id: homemaidId },
     select: {
       id: true,
+      gender: true,
       contractType: true,
       professionId: true,
       profession: { select: { gender: true } },
@@ -83,7 +84,7 @@ export async function evaluateBookingGenderQuota(
     return { ok: false, hardBlock: true, message: "العاملة غير موجودة" };
   }
 
-  const bucket = normalizeProfessionGender(maid.profession?.gender ?? null);
+  const bucket = normalizeProfessionGender(maid.gender ?? maid.profession?.gender ?? null);
   if (bucket === "other") {
     return { ok: true };
   }
@@ -113,6 +114,7 @@ export async function evaluateBookingGenderQuota(
       bookingstatus: true,
       HomeMaid: {
         select: {
+          gender: true,
           profession: { select: { gender: true } },
         },
       },
@@ -125,7 +127,7 @@ export async function evaluateBookingGenderQuota(
   let female = 0;
   let other = 0;
   for (const o of active) {
-    const g = normalizeProfessionGender(o.HomeMaid?.profession?.gender ?? null);
+    const g = normalizeProfessionGender(o.HomeMaid?.gender ?? o.HomeMaid?.profession?.gender ?? null);
     if (g === "male") male++;
     else if (g === "female") female++;
     else other++;

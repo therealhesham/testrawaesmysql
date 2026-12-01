@@ -309,6 +309,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         if (token) {
           eventBus.emit('ACTION', {
             type: 'تسجيل طلب جديد رقم ' + result.id,
+            actionType: 'create',
+            BeneficiaryId: result.id,
+            beneficiary: result.ClientName || 'order',
+            pageRoute: '/admin/order-form',
+            details: `تم إنشاء طلب جديد رقم ${result.id}${result.ClientName ? ` للعميل (${result.ClientName})` : ''}`,
             userId: Number(token.id),
           });
 
