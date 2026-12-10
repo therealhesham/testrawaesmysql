@@ -56,12 +56,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           { client: { fullname: { contains: queryStr } } },
           { client: { nationalId: { contains: queryStr } } },
           { client: { phonenumber: { contains: queryStr } } },
+          { arrivals: { some: { InternalmusanedContract: { contains: queryStr } } } },
+          { arrivals: { some: { externalmusanedContract: { contains: queryStr } } } },
+          { arrivals: { some: { visaNumber: { contains: queryStr } } } },
           ...(numericQuery ? [{ id: numericQuery }] : []),
         ],
       },
       include: {
         client: { select: { fullname: true } },
         HomeMaid: { select: { Name: true } },
+        arrivals: { select: { InternalmusanedContract: true }, take: 1 },
       },
       take: 5,
     });
@@ -123,11 +127,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     orders.forEach((order) => {
       const clientName = order.client?.fullname || order.ClientName || "عميل غير معروف";
       const maidName = order.HomeMaid?.Name || order.Name || "عاملة غير معروفة";
+      const contractNo = order.arrivals?.[0]?.InternalmusanedContract;
       
       results.push({
         type: "order",
         id: order.id,
-        label: `طلب #${order.id} | العميل: ${clientName} | العاملة: ${maidName}`,
+        label: `طلب #${order.id}${contractNo ? ` | عقد: ${contractNo}` : ''} | العميل: ${clientName} | العاملة: ${maidName}`,
         url: `/admin/track_order/${order.id}`,
       });
     });

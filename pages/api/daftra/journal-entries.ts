@@ -1,6 +1,8 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import axios from 'axios';
 import prisma from '../globalprisma';
+import { deleteDaftraJournal } from 'lib/daftraJournalHelper';
+import { checkAccountingPermission } from 'lib/accountingPermissions';
 
 export default async function handler(
   req: NextApiRequest,
@@ -10,10 +12,19 @@ export default async function handler(
     return res.status(405).json({ message: 'Method Not Allowed' });
   }
 
+  const perm = await checkAccountingPermission(req, 'عرض صفحة المراجعة');
+  if (!perm.allowed) {
+    return res.status(perm.status).json({ error: perm.error });
+  }
+
   const subdomain = process.env.DAFTRA_SUBDOMAIN || req.body?.subdomain;
   const apiKey = process.env.DAFTRA_API_KEY || req.body?.apiKey;
   const { 
     orderId, 
+    expenseId,
+    feedId,
+    expenseType,
+    expenseCard,
     lines, 
     notes,
     date,
@@ -27,7 +38,9 @@ export default async function handler(
     taxAccountName,
     totalAmount,
     revenueAmount,
-    taxAmount
+    taxAmount,
+    deletePreviousDaftraJournal,
+    previousDaftraJournalId
   } = req.body;
 
   if (!subdomain || !apiKey || !lines) {
@@ -52,12 +65,62 @@ export default async function handler(
     }
   }
 
+  let expenseAttachmentUrl: string | null = req.body?.attachmentUrl || null;
+
+  if (expenseId) {
+    try {
+      const existingExpense: any = await (prisma as any).employeeCashDetail.findUnique({
+        where: { id: Number(expenseId) },
+        select: { id: true, daftraJournalId: true, attachment: true }
+      });
+      if (existingExpense?.daftraJournalId && String(existingExpense.daftraJournalId).trim() !== '') {
+        return res.status(400).json({
+          message: `تم ترحيل هذا المصروف مسبقاً إلى دفترة برقم قيد #${existingExpense.daftraJournalId}`
+        });
+      }
+      if (!expenseAttachmentUrl && existingExpense?.attachment && existingExpense.attachment !== 'عرض') {
+        expenseAttachmentUrl = String(existingExpense.attachment).trim();
+      }
+    } catch (checkErr) {
+      console.warn('Expense duplicate check warning:', checkErr);
+    }
+  }
+
+  if (feedId) {
+    try {
+      const existingFeed: any = await (prisma as any).employeeCash.findUnique({
+        where: { id: Number(feedId) },
+        select: { id: true, daftraJournalId: true, attachment: true }
+      });
+      if (existingFeed?.daftraJournalId && String(existingFeed.daftraJournalId).trim() !== '') {
+        return res.status(400).json({
+          message: `تم ترحيل تغذية العهدة هذه مسبقاً إلى دفترة برقم قيد #${existingFeed.daftraJournalId}`
+        });
+      }
+      if (!expenseAttachmentUrl && existingFeed?.attachment && existingFeed.attachment !== 'عرض') {
+        expenseAttachmentUrl = String(existingFeed.attachment).trim();
+      }
+    } catch (checkErr) {
+      console.warn('Feed duplicate check warning:', checkErr);
+    }
+  }
+
   const primaryCostCenterId = lines.find((l: any) => l.cost_center_id)?.cost_center_id;
+
+  const baseDescription = notes || `قيد مالي للعقد رقم ${contractNumber || orderId}`;
+  const fullAttachmentUrl =
+    expenseAttachmentUrl && /^https?:\/\//i.test(expenseAttachmentUrl)
+      ? expenseAttachmentUrl
+      : expenseAttachmentUrl && req.headers.host
+      ? `${req.headers['x-forwarded-proto'] || 'https'}://${req.headers.host}${
+          expenseAttachmentUrl.startsWith('/') ? '' : '/'
+        }${expenseAttachmentUrl}`
+      : expenseAttachmentUrl;
 
   const payload: any = {
     "Journal": {
       "date": date || new Date().toISOString().split('T')[0], // YYYY-MM-DD
-      "description": notes || `قيد مالي للعقد رقم ${contractNumber || orderId}`,
+      "description": fullAttachmentUrl ? `${baseDescription}\n\nالمرفق:\n${fullAttachmentUrl}` : baseDescription,
       "currency_code": "SAR"
     },
     "JournalTransaction": lines.map((line: any) => {
@@ -87,6 +150,16 @@ export default async function handler(
   console.log('Sending payload to Daftra (API2 with all CC formats):', JSON.stringify(payload, null, 2));
 
   try {
+    if (deletePreviousDaftraJournal && previousDaftraJournalId) {
+      const delRes = await deleteDaftraJournal(String(previousDaftraJournalId));
+      console.log('Previous Daftra journal delete result:', delRes);
+      if (!delRes.deleted) {
+        return res.status(400).json({
+          message: `تعذر حذف القيد القديم (#${previousDaftraJournalId}) من دفترة: ${delRes.message}`,
+        });
+      }
+    }
+
     const response = await axios.post(
       `https://${subdomain}.daftra.com/api2/journals`,
       payload,
@@ -101,6 +174,42 @@ export default async function handler(
 
     console.log('Daftra Response:', JSON.stringify(response.data, null, 2));
     const daftraJournalId = response.data?.data?.Journal?.id || response.data?.Journal?.id || response.data?.id;
+
+    // Daftra API2 only accepts application/json (rejects multipart/form-data with "Invalid content type").
+    // The attachment URL is included in Journal.description; also try attaching a JSON note on the journal.
+    const attachmentSync: { attempted: boolean; uploaded: boolean; linkedInDescription: boolean } = {
+      attempted: Boolean(daftraJournalId && fullAttachmentUrl),
+      uploaded: false,
+      linkedInDescription: Boolean(fullAttachmentUrl),
+    };
+
+    if (daftraJournalId && fullAttachmentUrl) {
+      try {
+        const noteRes = await axios.post(
+          `https://${subdomain}.daftra.com/api2/notes`,
+          {
+            Note: {
+              item_type: 'Journal',
+              item_id: Number(daftraJournalId),
+              description: `رابط مرفق المصروف: ${fullAttachmentUrl}`,
+            },
+          },
+          {
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+              APIKEY: apiKey,
+            },
+            timeout: 10000,
+          }
+        );
+        if (noteRes.status >= 200 && noteRes.status < 300) {
+          attachmentSync.uploaded = true;
+        }
+      } catch (noteErr: any) {
+        console.warn('Daftra JSON note attachment info:', noteErr?.response?.data || noteErr?.message);
+      }
+    }
 
     // Update order status and synced financial amounts in database as posted
     if (orderId) {
@@ -145,7 +254,38 @@ export default async function handler(
         console.error('Failed to update neworder isJournalPosted and amounts:', orderUpdateErr);
       }
     }
+
+    if (expenseId) {
+      try {
+        await (prisma as any).employeeCashDetail.update({
+          where: { id: Number(expenseId) },
+          data: {
+            daftraJournalId: String(daftraJournalId || ''),
+            ...(primaryCostCenterId ? { daftraCostCenterId: String(primaryCostCenterId) } : {})
+          }
+        });
+        await (prisma as any).$executeRawUnsafe(
+          'UPDATE EmployeeCashDetail SET previousDaftraJournalId = NULL WHERE id = ?',
+          Number(expenseId)
+        );
+      } catch (expUpdateErr) {
+        console.error('Failed to update EmployeeCashDetail daftraJournalId:', expUpdateErr);
+      }
+    }
     
+    if (feedId) {
+      try {
+        await (prisma as any).employeeCash.update({
+          where: { id: Number(feedId) },
+          data: {
+            daftraJournalId: String(daftraJournalId || ''),
+          }
+        });
+      } catch (feedUpdateErr) {
+        console.error('Failed to update EmployeeCash daftraJournalId:', feedUpdateErr);
+      }
+    }
+
     // Log to AccountSystemLogs in database
     try {
       const displayContract = contractNumber || orderId || '';
@@ -173,20 +313,28 @@ export default async function handler(
       
       await prisma.accountSystemLogs.create({
         data: {
-          action: `ترحيل قيد يومية لدفترة - عقد رقم #${displayContract} للعميل ${displayClient}`,
+          action: feedId
+            ? `ترحيل قيد تغذية عهدة لدفترة (#${feedId})`
+            : expenseId
+            ? `ترحيل قيد مصروف عهدة لدفترة - ${expenseType || 'مصروف'} (#${expenseId})${displayContract ? ` - عقد #${displayContract}` : ''}`
+            : `ترحيل قيد يومية لدفترة - عقد رقم #${displayContract} للعميل ${displayClient}`,
           actionType: 'daftra_journal_entry',
           actionStatus: 'success',
           actionAmount: totalAmount ? Number(totalAmount) : (lines[0]?.debit ? Number(lines[0].debit) : null),
           actionClientId: validClientId,
           actionUserId: validUserId,
-          actionNotes: `تم ترحيل قيد يومية معتمد إلى دفترة ERP بنجاح${daftraJournalId ? ` (رقم القيد بدفترة: #${daftraJournalId})` : ''} - الإجمالي: ${totalAmount || lines[0]?.debit || 0} ر.س (الإيراد: ${revenueAmount || lines[1]?.credit || 0} ر.س، الضريبة: ${taxAmount || lines[2]?.credit || 0} ر.س) - البيان: ${notes || payload.Journal.description} - مركز التكلفة: ${costCenterName || 'غير محدد'} - حساب العميل: ${clientAccountName || 'غير محدد'} - حساب الإيراد: ${revenueAccountName || 'غير محدد'}${taxAccountName ? ` - حساب الضريبة: ${taxAccountName}` : ''}`
+          actionNotes: feedId
+            ? `تم ترحيل قيد تغذية عهدة إلى دفترة ERP بنجاح${daftraJournalId ? ` (رقم القيد بدفترة: #${daftraJournalId})` : ''} - المبلغ: ${totalAmount || lines[0]?.debit || 0} ر.س - البطاقة: ${expenseCard || 'غير محدد'} - البيان: ${notes || payload.Journal.description}`
+            : expenseId
+            ? `تم ترحيل قيد مصروف عهدة إلى دفترة ERP بنجاح${daftraJournalId ? ` (رقم القيد بدفترة: #${daftraJournalId})` : ''} - المبلغ: ${totalAmount || lines[0]?.debit || 0} ر.س - البطاقة: ${expenseCard || 'غير محدد'} - البيان: ${notes || payload.Journal.description}`
+            : `تم ترحيل قيد يومية معتمد إلى دفترة ERP بنجاح${daftraJournalId ? ` (رقم القيد بدفترة: #${daftraJournalId})` : ''} - الإجمالي: ${totalAmount || lines[0]?.debit || 0} ر.س (الإيراد: ${revenueAmount || lines[1]?.credit || 0} ر.س، الضريبة: ${taxAmount || lines[2]?.credit || 0} ر.س) - البيان: ${notes || payload.Journal.description} - مركز التكلفة: ${costCenterName || 'غير محدد'} - حساب العميل: ${clientAccountName || 'غير محدد'} - حساب الإيراد: ${revenueAccountName || 'غير محدد'}${taxAccountName ? ` - حساب الضريبة: ${taxAccountName}` : ''}`
         }
       });
     } catch (logErr) {
       console.error('Failed to create AccountSystemLog for journal entry:', logErr);
     }
 
-    res.status(200).json(response.data);
+    res.status(200).json({ ...response.data, attachmentSync });
   } catch (error: any) {
     console.error('Error posting journal entry to Daftra:', error?.response?.data || error.message);
     res.status(error?.response?.status || 500).json(error?.response?.data || { message: 'Internal Server Error' });

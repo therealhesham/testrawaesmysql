@@ -43,6 +43,20 @@ const translateActionType = (actionType: string): string => {
     'add_employee_cash_detail': 'إضافة حركة عهدة',
     'update_employee_cash_detail': 'تعديل حركة عهدة',
     'delete_employee_cash_detail': 'حذف حركة عهدة',
+
+    // بطاقات المصروفات ومراقب العهدة والطلبات الداخلية
+    'add_expense_card': 'إضافة بطاقة مصروفات',
+    'update_expense_card': 'تعديل بطاقة مصروفات',
+    'delete_expense_card': 'حذف بطاقة مصروفات',
+    'update_custody_threshold': 'تحديث حد رصيد العهدة',
+    'create_internal_request': 'إنشاء طلب داخلي',
+    'accept_internal_request': 'قبول طلب داخلي',
+    'reject_internal_request': 'رفض طلب داخلي',
+    'fulfill_internal_request': 'تنفيذ طلب داخلي',
+    'revert_internal_request': 'إعادة طلب داخلي لقيد التنفيذ',
+    'delete_internal_request': 'حذف طلب داخلي',
+    'delete_daftra_journal': 'حذف قيد من دفترة',
+    'dismiss_deleted_expense_alert': 'إغلاق تنبيه قيد محذوف',
     
     // التصدير
     'export_report': 'تصدير تقرير',
@@ -304,6 +318,19 @@ export default function AccountSystemLogs() {
     { value: 'add_employee_cash_detail', label: 'إضافة حركة عهدة' },
     { value: 'update_employee_cash_detail', label: 'تعديل حركة عهدة' },
     { value: 'delete_employee_cash_detail', label: 'حذف حركة عهدة' },
+    // بطاقات المصروفات ومراقب العهدة والطلبات الداخلية
+    { value: 'add_expense_card', label: 'إضافة بطاقة مصروفات' },
+    { value: 'update_expense_card', label: 'تعديل بطاقة مصروفات' },
+    { value: 'delete_expense_card', label: 'حذف بطاقة مصروفات' },
+    { value: 'update_custody_threshold', label: 'تحديث حد رصيد العهدة' },
+    { value: 'create_internal_request', label: 'إنشاء طلب داخلي' },
+    { value: 'accept_internal_request', label: 'قبول طلب داخلي' },
+    { value: 'reject_internal_request', label: 'رفض طلب داخلي' },
+    { value: 'fulfill_internal_request', label: 'تنفيذ طلب داخلي' },
+    { value: 'revert_internal_request', label: 'إعادة طلب داخلي لقيد التنفيذ' },
+    { value: 'delete_internal_request', label: 'حذف طلب داخلي' },
+    { value: 'delete_daftra_journal', label: 'حذف قيد من دفترة' },
+    { value: 'dismiss_deleted_expense_alert', label: 'إغلاق تنبيه قيد محذوف' },
     // التصدير
     { value: 'export_report', label: 'تصدير تقرير' },
     // إجراءات عامة

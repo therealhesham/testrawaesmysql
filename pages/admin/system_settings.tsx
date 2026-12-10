@@ -243,6 +243,7 @@ interface ProfilePermissions {
   canEditOffices?: boolean;
   canDeleteOffices?: boolean;
   canManageComplaints: boolean;
+  canManageCustody?: boolean;
 }
 
 interface Complaint {
@@ -309,10 +310,20 @@ export default function SystemSettings({ id, permissions }: { id: number, permis
   
   // Set default active tab based on permissions
   const getDefaultTab = () => {
-    return permissions.canManageProfessions ? 'professions' : permissions.canManageOffices ? 'offices' : 'timeline'; // Default to first available
+    return permissions.canManageProfessions
+      ? 'professions'
+      : permissions.canManageOffices
+      ? 'offices'
+      : permissions.canManageCustody
+      ? 'custodyThreshold'
+      : 'timeline'; // Default to first available
   };
   const [activeTab, setActiveTab] = useState(getDefaultTab());
-  const hasAnyPermission = permissions.canManageProfessions || permissions.canManageOffices || permissions.canManageTimeline;
+  const hasAnyPermission =
+    permissions.canManageProfessions ||
+    permissions.canManageOffices ||
+    permissions.canManageTimeline ||
+    permissions.canManageCustody;
 
   const [selectedExternalOffice, setSelectedExternalOffice] = useState<any>(null);
   const [officeActiveTab, setOfficeActiveTab] = useState<'timeline' | 'financial'>('timeline');
@@ -333,6 +344,12 @@ export default function SystemSettings({ id, permissions }: { id: number, permis
   const [quotaMale, setQuotaMale] = useState('');
   const [quotaFemale, setQuotaFemale] = useState('');
   const [quotaLoading, setQuotaLoading] = useState(false);
+
+  // Custody balance monitor threshold state
+  const [custodyMinBalance, setCustodyMinBalance] = useState('');
+  const [custodyCurrentBalance, setCustodyCurrentBalance] = useState<number | null>(null);
+  const [custodyLoading, setCustodyLoading] = useState(false);
+  const [custodySaving, setCustodySaving] = useState(false);
   const [quotaSaving, setQuotaSaving] = useState(false);
   // SLA offices state
   const [offices, setOffices] = useState<any[]>([]);
@@ -745,6 +762,9 @@ export default function SystemSettings({ id, permissions }: { id: number, permis
     if (activeTab === 'bookingQuotas') {
       void fetchBookingGenderQuotas();
     }
+    if (activeTab === 'custodyThreshold') {
+      void fetchCustodySettings();
+    }
   }, [activeTab]);
 
   useEffect(() => {
@@ -823,6 +843,67 @@ export default function SystemSettings({ id, permissions }: { id: number, permis
       setTimeout(() => setError(null), 4000);
     } finally {
       setQuotaSaving(false);
+    }
+  };
+
+  const fetchCustodySettings = async () => {
+    setCustodyLoading(true);
+    try {
+      const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+      const res = await fetch('/api/admin/custody-settings', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setCustodyMinBalance(data.minBalance != null ? String(data.minBalance) : '');
+        setCustodyCurrentBalance(typeof data.currentBalance === 'number' ? data.currentBalance : null);
+      }
+    } catch (e) {
+      console.error('Error fetching custody settings:', e);
+    } finally {
+      setCustodyLoading(false);
+    }
+  };
+
+  const saveCustodySettings = async () => {
+    setCustodySaving(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const trimmed = custodyMinBalance.trim();
+      const numericVal = trimmed === '' ? null : Number(trimmed);
+      if (numericVal !== null && (Number.isNaN(numericVal) || numericVal < 0)) {
+        setError('الحد الأدنى لرصيد العهدة يجب أن يكون رقماً موجباً أو صفراً');
+        return;
+      }
+
+      const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+      const res = await fetch('/api/admin/custody-settings', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ minBalance: numericVal }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'فشل في حفظ إعدادات مراقب العهدة');
+      }
+      if (typeof data.currentBalance === 'number') {
+        setCustodyCurrentBalance(data.currentBalance);
+      }
+      setSuccess(
+        data.triggered && data.notifiedCount > 0
+          ? `تم حفظ الحد الأدنى وإرسال إشعار انخفاض الرصيد إلى ${data.notifiedCount} مستخدم`
+          : 'تم حفظ الحد الأدنى لرصيد العهدة بنجاح'
+      );
+      setTimeout(() => setSuccess(null), 4000);
+    } catch (e: any) {
+      setError(e?.message || 'فشل الحفظ');
+      setTimeout(() => setError(null), 4000);
+    } finally {
+      setCustodySaving(false);
     }
   };
 
@@ -1326,6 +1407,18 @@ export default function SystemSettings({ id, permissions }: { id: number, permis
             إدارة المكاتب الخارجية
           </button>
           )}
+          {permissions.canManageCustody && (
+          <button
+            onClick={() => setActiveTab('custodyThreshold')}
+            className={`flex-1 py-3 px-6 font-semibold text-sm rounded-lg transition-all duration-200 ${
+              activeTab === 'custodyThreshold'
+                ? 'bg-teal-700 text-white shadow-md'
+                : 'text-gray-600 hover:text-teal-700 hover:bg-teal-50'
+            }`}
+          >
+            حدود رصيد العهدة
+          </button>
+          )}
 
         </div>
         {/* Complaints Tab */}
@@ -1452,6 +1545,51 @@ export default function SystemSettings({ id, permissions }: { id: number, permis
 
         {permissions.canManageProfessions && (
           <>  
+        {activeTab === 'custodyThreshold' && permissions.canManageCustody && (
+          <div className="bg-white rounded-2xl p-8 shadow-lg border border-teal-100 max-w-2xl">
+            <h3 className="text-2xl font-bold text-teal-800 mb-2">مراقب رصيد عهدة المصروفات</h3>
+            <p className="text-sm text-gray-600 mb-4">
+              يراقب النظام رصيد العهدة بشكل مستمر مع كل عملية صرف أو تغذية. عند نزول الرصيد إلى أو أقل من الحد الأدنى المحدد، يتم إرسال إشعار فوري لجميع المستخدمين الذين لديهم صلاحية (إدارة الإشعارات ← اشعارات انخفاض رصيد العهدة - موقع وايميل).
+            </p>
+            {custodyCurrentBalance !== null && (
+              <div className="text-sm text-teal-900 bg-teal-50 border border-teal-200 rounded-lg p-3 mb-5 flex items-center justify-between">
+                <span className="font-semibold">الرصيد المتاح حالياً في العهدة:</span>
+                <span className="font-bold font-mono text-base" dir="ltr">
+                  {custodyCurrentBalance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} SAR
+                </span>
+              </div>
+            )}
+            {custodyLoading ? (
+              <p className="text-gray-500">جاري التحميل...</p>
+            ) : (
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    الحد الأدنى لرصيد العهدة (ر.س)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    dir="ltr"
+                    value={custodyMinBalance}
+                    onChange={(e) => setCustodyMinBalance(e.target.value)}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-right font-mono"
+                    placeholder="مثال: 1000 (اتركه فارغاً لإيقاف المراقبة)"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void saveCustodySettings()}
+                  disabled={custodySaving}
+                  className="bg-teal-700 text-white px-6 py-3 rounded-xl text-sm font-semibold hover:bg-teal-800 disabled:opacity-50"
+                >
+                  {custodySaving ? 'جاري الحفظ...' : 'حفظ'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
         {activeTab === 'bookingQuotas' && (
           <div className="bg-white rounded-2xl p-8 shadow-lg border border-teal-100 max-w-2xl">
             <h3 className="text-2xl font-bold text-teal-800 mb-2">حدود نسب الجنس للحجوزات</h3>
@@ -2181,6 +2319,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
       canEditOffices: !!rolePermissions?.["إدارة المكاتب الخارجية"]?.["تعديل"],
       canDeleteOffices: !!rolePermissions?.["إدارة المكاتب الخارجية"]?.["حذف"],
       canManageComplaints: !!rolePermissions?.["إدارة الدعم فني"]?.["حل"],
+      canManageCustody: !!rolePermissions?.["إدارة المحاسبة"]?.["تعديل"],
     };
 
     return { props: { id: Number(token.id), permissions } };

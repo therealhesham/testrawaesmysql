@@ -9,13 +9,53 @@ export default async function handler(
     return res.status(405).json({ message: 'Method Not Allowed' });
   }
 
-  const { orderId, daftraJournalNumber, notes, userId, clientId, clientName, contractNumber } = req.body;
+  const { orderId, expenseId, expenseType, daftraJournalNumber, notes, userId, clientId, clientName, contractNumber } = req.body;
 
-  if (!orderId) {
-    return res.status(400).json({ message: 'معرف الطلب مطلوب' });
+  if (!orderId && !expenseId) {
+    return res.status(400).json({ message: 'معرف الطلب أو المصروف مطلوب' });
   }
 
   try {
+    const journalNum = (daftraJournalNumber || '').trim() || 'مرحل يدوياً';
+
+    if (expenseId) {
+      const existingExpense: any = await (prisma as any).employeeCashDetail.findUnique({
+        where: { id: Number(expenseId) },
+        select: { id: true, credit: true, expenseType: true, contractNumber: true, description: true }
+      });
+      if (!existingExpense) {
+        return res.status(404).json({ message: 'المصروف غير موجود' });
+      }
+      const updatedExpense = await (prisma as any).employeeCashDetail.update({
+        where: { id: Number(expenseId) },
+        data: { daftraJournalId: journalNum }
+      });
+
+      try {
+        const parsedUserId = userId ? Number(userId) : null;
+        let validUserId: number | null = null;
+        if (parsedUserId) {
+          const u = await prisma.user.findUnique({ where: { id: parsedUserId }, select: { id: true } });
+          if (u) validUserId = u.id;
+        }
+        await (prisma as any).accountSystemLogs.create({
+          data: {
+            action: `تعيين مصروف عهدة مرحل يدوياً - ${expenseType || existingExpense.expenseType || 'مصروف'} (#${expenseId})`,
+            actionType: 'daftra_manual_entry',
+            actionStatus: 'success',
+            actionAmount: existingExpense.credit ? Number(existingExpense.credit) : 0,
+            actionUserId: validUserId,
+            actionNotes: `تم نقل مصروف العهدة لقائمة القيود المرحلة يدوياً (رقم القيد بدفترة: ${journalNum})${notes ? ` - ملاحظات: ${notes}` : ''}`
+          }
+        });
+      } catch {}
+
+      return res.status(200).json({
+        message: 'تم نقل مصروف العهدة إلى قائمة القيود المرحلة بنجاح',
+        expense: updatedExpense
+      });
+    }
+
     const existingOrder: any = await (prisma as any).neworder.findUnique({
       where: { id: Number(orderId) },
       select: {
@@ -36,8 +76,6 @@ export default async function handler(
     if (!existingOrder) {
       return res.status(404).json({ message: 'الطلب غير موجود' });
     }
-
-    const journalNum = (daftraJournalNumber || '').trim() || 'مرحل يدوياً';
 
     // Update order status as posted
     const updatedOrder = await (prisma as any).neworder.update({

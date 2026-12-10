@@ -351,3 +351,326 @@ export async function sendAccountingReviewNotification(orderId: number | string,
   }
 }
 
+export async function sendExpenseAccountingReviewNotification(expenseId: number) {
+  try {
+    const expense = await (prisma as any).employeeCashDetail.findUnique({
+      where: { id: Number(expenseId) },
+      include: { employee: { select: { name: true } } },
+    });
+    if (!expense) return;
+
+    const amount = Number(expense.credit || expense.debit || 0);
+    if (amount <= 0) return;
+
+    const expenseType = expense.expenseType || 'مصروف عهدة';
+    const contractNum = expense.contractNumber || '—';
+    const cardName = expense.expenseCard || '—';
+    const empName = expense.employee?.name || expense.client || 'غير محدد';
+    const desc = expense.description || '—';
+    const formattedDate = new Date().toLocaleDateString('en-GB');
+
+    const messageText = `تنبيه للمحاسبين: مصروف عهدة جديد بانتظار الترحيل لدفترة (#${expenseId} - ${expenseType}) بمبلغ ${amount.toLocaleString('en-US', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    })} ر.س.`;
+
+    const users = await prisma.user.findMany({ include: { role: true } });
+
+    const transporter =
+      process.env.SMTP_HOST && process.env.SMTP_USER
+        ? nodemailer.createTransport({
+            host: process.env.SMTP_HOST,
+            port: Number(process.env.SMTP_PORT) || 587,
+            secure: Number(process.env.SMTP_PORT) === 465,
+            auth: {
+              user: process.env.SMTP_USER,
+              pass: process.env.SMTP_PASS,
+            },
+          })
+        : null;
+
+    const logoPath = path.join(process.cwd(), 'public', 'coloredlogo.png');
+    const hasLogo = fs.existsSync(logoPath);
+
+    for (const user of users) {
+      let perms: any = user.role?.permissions || {};
+      if (typeof perms === 'string') {
+        try {
+          perms = JSON.parse(perms);
+        } catch {
+          perms = {};
+        }
+      }
+      const notifPerms = perms['إدارة الإشعارات'] || {};
+      const hasAccountingNotifPerm =
+        notifPerms['اشعارات ترحيل القيود المالية - موقع وايميل'] === true ||
+        notifPerms['اشعارات ترحيل القيود المالية'] === true;
+
+      if (!hasAccountingNotifPerm) continue;
+
+      try {
+        await prisma.notifications.create({
+          data: {
+            title: 'مصروف عهدة بانتظار الترحيل',
+            message: messageText.slice(0, 250),
+            userId: user.username?.toLowerCase().trim() || '',
+            type: 'accounting_review',
+          },
+        });
+      } catch (err: any) {
+        console.error('Error creating expense accounting notification DB record:', err.message);
+      }
+
+      if (user.email && transporter) {
+        try {
+          const emailHtml = `
+            <div dir="rtl" style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 24px; background-color: #f4f7f6; border-radius: 12px; max-width: 620px; margin: 0 auto; color: #333; border: 1px solid #e0e7e5;">
+              ${
+                hasLogo
+                  ? `<div style="text-align: center; margin-bottom: 20px;"><img src="cid:rawaeslogo" alt="روائع الاستقدام" style="max-height: 75px;" /></div>`
+                  : ''
+              }
+              <div style="background: linear-gradient(135deg, #1A4D4F 0%, #164044 100%); color: #ffffff; padding: 18px 24px; border-radius: 10px; text-align: center; margin-bottom: 24px;">
+                <h2 style="margin: 0; font-size: 20px; font-weight: bold;">تنبيه للمحاسبين: مصروف عهدة بانتظار الترحيل لدفترة</h2>
+                <p style="margin: 6px 0 0 0; font-size: 13px; opacity: 0.9;">تم تسجيل مصروف عهدة جديد ويحتاج إلى مراجعة وترحيل القيد</p>
+              </div>
+              <div style="background-color: #ffffff; border-radius: 10px; padding: 20px; border: 1px solid #e2e8f0; margin-bottom: 20px;">
+                <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
+                  <tr style="border-bottom: 1px solid #f1f5f9;">
+                    <td style="padding: 10px 8px; font-weight: bold; color: #64748b; width: 35%;">رقم المصروف</td>
+                    <td style="padding: 10px 8px; font-weight: bold; color: #1e293b; font-family: monospace;">#${expenseId}</td>
+                  </tr>
+                  <tr style="border-bottom: 1px solid #f1f5f9; background-color: #f8fafc;">
+                    <td style="padding: 10px 8px; font-weight: bold; color: #64748b;">نوع المصروف</td>
+                    <td style="padding: 10px 8px; font-weight: bold; color: #1e293b;">${expenseType}</td>
+                  </tr>
+                  <tr style="border-bottom: 1px solid #f1f5f9;">
+                    <td style="padding: 10px 8px; font-weight: bold; color: #64748b;">رقم العقد</td>
+                    <td style="padding: 10px 8px; font-weight: bold; color: #0d9488; font-family: monospace;">${contractNum}</td>
+                  </tr>
+                  <tr style="border-bottom: 1px solid #f1f5f9; background-color: #f8fafc;">
+                    <td style="padding: 10px 8px; font-weight: bold; color: #64748b;">بطاقة المصروفات</td>
+                    <td style="padding: 10px 8px; color: #1e293b;">${cardName}</td>
+                  </tr>
+                  <tr style="border-bottom: 1px solid #f1f5f9;">
+                    <td style="padding: 10px 8px; font-weight: bold; color: #64748b;">الموظف</td>
+                    <td style="padding: 10px 8px; color: #1e293b;">${empName}</td>
+                  </tr>
+                  <tr style="border-bottom: 1px solid #f1f5f9; background-color: #f8fafc;">
+                    <td style="padding: 10px 8px; font-weight: bold; color: #64748b;">البيان</td>
+                    <td style="padding: 10px 8px; color: #1e293b;">${desc}</td>
+                  </tr>
+                  <tr style="background-color: #ecfdf5; border-top: 2px solid #a7f3d0;">
+                    <td style="padding: 12px 8px; font-weight: bold; color: #065f46; font-size: 15px;">المبلغ</td>
+                    <td style="padding: 12px 8px; font-weight: bold; color: #047857; font-size: 16px;">${amount.toLocaleString('en-US', {
+                      minimumFractionDigits: 0,
+                      maximumFractionDigits: 2,
+                    })} ر.س</td>
+                  </tr>
+                </table>
+              </div>
+              <div style="text-align: center; margin-top: 24px;">
+                <a href="${process.env.NEXT_PUBLIC_BASE_URL || 'https://wasl.rawaes.com'}/admin/accounting-review" target="_blank" style="display: inline-block; background-color: #1A4D4F; color: #ffffff; padding: 13px 32px; border-radius: 8px; font-weight: bold; text-decoration: none; font-size: 15px;">
+                  فتح صفحة مراجعة وترحيل القيود &larr;
+                </a>
+              </div>
+              <p style="text-align: center; font-size: 12px; color: #94a3b8; margin-top: 24px;">
+                تم إنشاء هذا الإشعار تلقائياً من نظام روائع للاستقدام • ${formattedDate}
+              </p>
+            </div>
+          `;
+
+          const mailOptions: any = {
+            from: process.env.SMTP_FROM || process.env.SMTP_USER,
+            to: user.email,
+            subject: `تنبيه محاسبي: مصروف عهدة بانتظار الترحيل لدفترة (#${expenseId} - ${expenseType})`,
+            text: messageText,
+            html: emailHtml,
+          };
+
+          if (hasLogo) {
+            mailOptions.attachments = [
+              {
+                filename: 'coloredlogo.png',
+                path: logoPath,
+                cid: 'rawaeslogo',
+              },
+            ];
+          }
+
+          await transporter.sendMail(mailOptions);
+        } catch (emailError: any) {
+          console.error('Error sending expense accounting email to', user.email, emailError.message);
+        }
+      }
+    }
+  } catch (error) {
+    console.error('Error in sendExpenseAccountingReviewNotification:', error);
+  }
+}
+
+export async function sendCustodyFeedNotification(
+  feedId: number,
+  fulfilledRequestNumber?: string
+) {
+  try {
+    const feed = await (prisma as any).employeeCash.findUnique({
+      where: { id: Number(feedId) },
+      include: { employee: { select: { name: true } } },
+    });
+    if (!feed) return;
+
+    const amount = Number(feed.receivedAmount || 0);
+    if (amount <= 0) return;
+
+    let fallbackClient = '';
+    try {
+      const rows = await prisma.$queryRawUnsafe<Array<{ client: string | null }>>(
+        'SELECT client FROM EmployeeCash WHERE id = ? LIMIT 1',
+        Number(feedId)
+      );
+      fallbackClient = rows?.[0]?.client || '';
+    } catch {
+      // ignore
+    }
+
+    const empName = feed.employee?.name || fallbackClient || 'غير محدد';
+    const cardName = feed.expenseCard || '—';
+    const sourceAcc = feed.mainAccount || '—';
+    const desc = feed.description || '—';
+    const formattedDate = new Date().toLocaleDateString('en-GB');
+    const amountStr = amount.toLocaleString('en-US', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    });
+
+    const messageText = `تمت تغذية العهدة بمبلغ ${amountStr} ر.س (${cardName}) بواسطة ${empName}${
+      fulfilledRequestNumber ? ` — تنفيذ الطلب ${fulfilledRequestNumber}` : ''
+    }.`;
+
+    const users = await prisma.user.findMany({ include: { role: true } });
+
+    const transporter =
+      process.env.SMTP_HOST && process.env.SMTP_USER
+        ? nodemailer.createTransport({
+            host: process.env.SMTP_HOST,
+            port: Number(process.env.SMTP_PORT) || 587,
+            secure: Number(process.env.SMTP_PORT) === 465,
+            auth: {
+              user: process.env.SMTP_USER,
+              pass: process.env.SMTP_PASS,
+            },
+          })
+        : null;
+
+    const logoPath = path.join(process.cwd(), 'public', 'coloredlogo.png');
+    const hasLogo = fs.existsSync(logoPath);
+
+    for (const user of users) {
+      let perms: any = user.role?.permissions || {};
+      if (typeof perms === 'string') {
+        try {
+          perms = JSON.parse(perms);
+        } catch {
+          perms = {};
+        }
+      }
+      const notifPerms = perms['إدارة الإشعارات'] || {};
+      if (notifPerms['اشعارات تغذية العهدة - موقع وايميل'] !== true) continue;
+
+      try {
+        await prisma.notifications.create({
+          data: {
+            title: 'تمت تغذية العهدة',
+            message: messageText.slice(0, 250),
+            userId: user.username?.toLowerCase().trim() || '',
+            type: 'custody_feed',
+          },
+        });
+      } catch (err: any) {
+        console.error('Error creating custody feed notification DB record:', err.message);
+      }
+
+      if (user.email && transporter) {
+        try {
+          const emailHtml = `
+            <div dir="rtl" style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 24px; background-color: #f4f7f6; border-radius: 12px; max-width: 620px; margin: 0 auto; color: #333; border: 1px solid #e0e7e5;">
+              ${
+                hasLogo
+                  ? `<div style="text-align: center; margin-bottom: 20px;"><img src="cid:rawaeslogo" alt="روائع الاستقدام" style="max-height: 75px;" /></div>`
+                  : ''
+              }
+              <div style="background: linear-gradient(135deg, #047857 0%, #065f46 100%); color: #ffffff; padding: 18px 24px; border-radius: 10px; text-align: center; margin-bottom: 24px;">
+                <h2 style="margin: 0; font-size: 20px; font-weight: bold;">إشعار تغذية العهدة</h2>
+                <p style="margin: 6px 0 0 0; font-size: 13px; opacity: 0.9;">تم تسجيل حركة تغذية جديدة في كشف عهدة المصروفات</p>
+              </div>
+              <div style="background-color: #ffffff; border-radius: 10px; padding: 20px; border: 1px solid #e2e8f0; margin-bottom: 20px;">
+                <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
+                  <tr style="border-bottom: 1px solid #f1f5f9;">
+                    <td style="padding: 10px 8px; font-weight: bold; color: #64748b; width: 38%;">رقم الحركة</td>
+                    <td style="padding: 10px 8px; font-weight: bold; color: #1e293b; font-family: monospace;">#${feedId}</td>
+                  </tr>
+                  <tr style="border-bottom: 1px solid #f1f5f9; background-color: #f8fafc;">
+                    <td style="padding: 10px 8px; font-weight: bold; color: #64748b;">البطاقة المحول إليها</td>
+                    <td style="padding: 10px 8px; color: #1e293b;">${cardName}</td>
+                  </tr>
+                  <tr style="border-bottom: 1px solid #f1f5f9;">
+                    <td style="padding: 10px 8px; font-weight: bold; color: #64748b;">حساب الدائن (المصدر)</td>
+                    <td style="padding: 10px 8px; color: #1e293b;">${sourceAcc}</td>
+                  </tr>
+                  <tr style="border-bottom: 1px solid #f1f5f9; background-color: #f8fafc;">
+                    <td style="padding: 10px 8px; font-weight: bold; color: #64748b;">القائم بالتغذية</td>
+                    <td style="padding: 10px 8px; color: #1e293b;">${empName}</td>
+                  </tr>
+                  ${
+                    fulfilledRequestNumber
+                      ? `<tr style="border-bottom: 1px solid #f1f5f9;">
+                           <td style="padding: 10px 8px; font-weight: bold; color: #64748b;">الطلب المنفّذ</td>
+                           <td style="padding: 10px 8px; font-weight: bold; color: #0d9488; font-family: monospace;">${fulfilledRequestNumber}</td>
+                         </tr>`
+                      : ''
+                  }
+                  <tr style="border-bottom: 1px solid #f1f5f9; background-color: #f8fafc;">
+                    <td style="padding: 10px 8px; font-weight: bold; color: #64748b;">البيان</td>
+                    <td style="padding: 10px 8px; color: #1e293b;">${desc}</td>
+                  </tr>
+                  <tr style="background-color: #ecfdf5; border-top: 2px solid #a7f3d0;">
+                    <td style="padding: 12px 8px; font-weight: bold; color: #065f46; font-size: 15px;">مبلغ التغذية</td>
+                    <td style="padding: 12px 8px; font-weight: bold; color: #047857; font-size: 16px;">${amountStr} ر.س</td>
+                  </tr>
+                </table>
+              </div>
+              <p style="text-align: center; font-size: 12px; color: #94a3b8; margin-top: 24px;">
+                تم إنشاء هذا الإشعار تلقائياً من نظام روائع للاستقدام • ${formattedDate}
+              </p>
+            </div>
+          `;
+
+          await transporter.sendMail({
+            from: process.env.SMTP_FROM || process.env.SMTP_USER,
+            to: user.email,
+            subject: `إشعار تغذية العهدة بمبلغ ${amountStr} ر.س (#${feedId})`,
+            text: messageText,
+            ...(hasLogo
+              ? {
+                  attachments: [
+                    {
+                      filename: 'coloredlogo.png',
+                      path: logoPath,
+                      cid: 'rawaeslogo',
+                    },
+                  ],
+                }
+              : {}),
+            html: emailHtml,
+          });
+        } catch (emailError: any) {
+          console.error('Error sending custody feed email to', user.email, emailError.message);
+        }
+      }
+    }
+  } catch (error) {
+    console.error('Error in sendCustodyFeedNotification:', error);
+  }
+}
+

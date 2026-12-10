@@ -39,7 +39,7 @@ export function getPageTitleArabic(pageRoute: string | undefined): string {
     '/admin/email-list': 'قائمة البريد الالكتروني',
     '/admin/foreign_offices_financial': 'كشف حساب المكاتب الخارجية',
     '/admin/client-accounts': 'كشف حساب العملاء',
-    '/admin/employee_cash': 'كشف حساب الموظفين',
+    '/admin/employee_cash': 'كشف حساب عهدة المصروفات',
     '/admin/musanad_finacial': 'التقرير المالي لمساند',
     '/admin/settlement': 'التسوية المالية',
     '/admin/taxation': 'الاقرارات الضريبية',

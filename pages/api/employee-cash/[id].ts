@@ -3,8 +3,138 @@ import { PrismaClient } from '@prisma/client';
 import eventBus from 'lib/eventBus';
 import { jwtDecode } from 'jwt-decode';
 import { logAccountingActionFromRequest } from 'lib/accountingLogger';
+import { checkAccountingPermission } from 'lib/accountingPermissions';
+import { checkAndNotifyCustodyLowBalance } from 'lib/custodyBalanceMonitor';
+import { deleteDaftraJournal, notifyAccountingReviewers } from 'lib/daftraJournalHelper';
+import { revertRequestsForDeletedCash, syncRequestsForUpdatedCash } from 'lib/internalRequests';
 
 const prisma = new PrismaClient();
+
+async function handlePostedExpenseEdited(params: {
+  detailRecord: any;
+  newAmount: number;
+  newDesc: string;
+  deleteOldDaftraJournal: boolean;
+  actorName?: string;
+}) {
+  const { detailRecord, newAmount, newDesc, deleteOldDaftraJournal, actorName } = params;
+  const oldJournalId = String(detailRecord.daftraJournalId || '').trim();
+  if (!oldJournalId) return null;
+
+  let daftraDeleteResult: { deleted: boolean; message: string } | null = null;
+  if (deleteOldDaftraJournal) {
+    daftraDeleteResult = await deleteDaftraJournal(oldJournalId);
+  }
+
+  if (!daftraDeleteResult?.deleted) {
+    await prisma.$executeRawUnsafe(
+      'UPDATE EmployeeCashDetail SET previousDaftraJournalId = ? WHERE id = ?',
+      oldJournalId,
+      detailRecord.id
+    );
+  } else {
+    await prisma.$executeRawUnsafe(
+      'UPDATE EmployeeCashDetail SET previousDaftraJournalId = NULL WHERE id = ?',
+      detailRecord.id
+    );
+  }
+
+  const oldAmount = Number(detailRecord.credit || detailRecord.debit || 0);
+  const actorLabel = actorName || 'مستخدم';
+  const msg = `تم تعديل مصروف مرحّل سابقاً (#${detailRecord.id} - قيد دفترة #${oldJournalId}) بواسطة ${actorLabel}، وأُعيد إلى قائمة بانتظار الترحيل.`;
+
+  await notifyAccountingReviewers({
+    title: 'تعديل مصروف مرحّل لدفترة',
+    subject: `تنبيه: تعديل مصروف #${detailRecord.id} (قيد دفترة #${oldJournalId})`,
+    message: msg,
+    accentColor: '#B45309',
+    rows: [
+      { label: 'رقم المصروف', value: `#${detailRecord.id}` },
+      { label: 'رقم القيد السابق بدفترة', value: `#${oldJournalId}` },
+      { label: 'نوع المصروف', value: detailRecord.expenseType || '—' },
+      { label: 'المبلغ السابق', value: `${oldAmount.toFixed(2)} ر.س` },
+      { label: 'المبلغ الجديد', value: `${newAmount.toFixed(2)} ر.س` },
+      { label: 'البيان الجديد', value: newDesc || '—' },
+      { label: 'تم التعديل بواسطة', value: actorLabel },
+      {
+        label: 'حالة القيد في دفترة',
+        value: daftraDeleteResult
+          ? daftraDeleteResult.deleted
+            ? `تم حذف القيد #${oldJournalId} من دفترة تلقائياً`
+            : `تعذر الحذف التلقائي (${daftraDeleteResult.message})`
+          : `ما زال القيد #${oldJournalId} موجوداً في دفترة (يرجى مراجعته أو حذفه)`,
+      },
+    ],
+  });
+
+  return daftraDeleteResult;
+}
+
+async function handlePostedExpenseDeleted(params: {
+  detailRecord: any;
+  overrideJournalId?: string;
+  deleteJournalFromDaftra: boolean;
+  actorName?: string;
+}) {
+  const { detailRecord, overrideJournalId, deleteJournalFromDaftra, actorName } = params;
+  const oldJournalId = String(overrideJournalId || detailRecord.daftraJournalId || '').trim();
+  if (!oldJournalId) return null;
+
+  let daftraDeleteResult: { deleted: boolean; message: string } | null = null;
+  if (deleteJournalFromDaftra) {
+    daftraDeleteResult = await deleteDaftraJournal(oldJournalId);
+  }
+
+  const oldAmount = Number(detailRecord.credit || detailRecord.debit || 0);
+  const actorLabel = actorName || 'مستخدم';
+
+  if (!daftraDeleteResult?.deleted) {
+    try {
+      await prisma.$executeRawUnsafe(
+        `INSERT INTO DeletedPostedExpense
+          (originalExpenseId, daftraJournalId, expenseType, contractNumber, expenseCard, amount, description, deletedBy, status, createdAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+        Number(detailRecord.id),
+        oldJournalId,
+        String(detailRecord.expenseType || detailRecord.subAccount || 'مصروف'),
+        detailRecord.contractNumber ? String(detailRecord.contractNumber) : null,
+        detailRecord.expenseCard ? String(detailRecord.expenseCard) : null,
+        Number(oldAmount.toFixed(2)),
+        detailRecord.description ? String(detailRecord.description) : null,
+        actorLabel,
+        new Date()
+      );
+    } catch (insertErr) {
+      console.error('Failed to record DeletedPostedExpense:', insertErr);
+    }
+  }
+  const msg = `تم حذف مصروف مرحّل سابقاً (#${detailRecord.id} - قيد دفترة #${oldJournalId}) من صفحة العهدة بواسطة ${actorLabel}.`;
+
+  await notifyAccountingReviewers({
+    title: 'حذف مصروف مرحّل لدفترة',
+    subject: `تنبيه: حذف مصروف #${detailRecord.id} (قيد دفترة #${oldJournalId})`,
+    message: msg,
+    accentColor: '#B91C1C',
+    rows: [
+      { label: 'رقم المصروف المحذوف', value: `#${detailRecord.id}` },
+      { label: 'رقم القيد بدفترة', value: `#${oldJournalId}` },
+      { label: 'نوع المصروف', value: detailRecord.expenseType || '—' },
+      { label: 'المبلغ', value: `${oldAmount.toFixed(2)} ر.س` },
+      { label: 'البيان', value: detailRecord.description || '—' },
+      { label: 'تم الحذف بواسطة', value: actorLabel },
+      {
+        label: 'حالة القيد في دفترة',
+        value: daftraDeleteResult
+          ? daftraDeleteResult.deleted
+            ? `تم حذف القيد #${oldJournalId} من دفترة بنجاح`
+            : `تعذر الحذف التلقائي (${daftraDeleteResult.message})`
+          : `ما زال القيد #${oldJournalId} موجوداً في دفترة (يرجى حذفه يدوياً إذا لزم)`,
+      },
+    ],
+  });
+
+  return daftraDeleteResult;
+}
 
 const getUserIdFromCookie = (req: NextApiRequest): number | null => {
   const cookieHeader = req.headers.cookie;
@@ -29,6 +159,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const { id } = req.query;
 
   if (req.method === 'GET') {
+    const perm = await checkAccountingPermission(req, 'عرض');
+    if (!perm.allowed) {
+      return res.status(perm.status).json({ error: perm.error });
+    }
     try {
       const {
         client,
@@ -208,12 +342,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       await prisma.$disconnect();
     }
   } else if (req.method === 'POST') {
+    const perm = await checkAccountingPermission(req, 'إضافة');
+    if (!perm.allowed) {
+      return res.status(perm.status).json({ error: perm.error });
+    }
     try {
       const {
         transactionDate,
         client,
         mainAccount,
         subAccount,
+        contractNumber,
         debit,
         credit,
         attachment,
@@ -223,6 +362,24 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       // Basic validation
       if (!transactionDate) {
         return res.status(400).json({ error: 'التاريخ مطلوب' });
+      }
+
+      const trimmedContract = String(contractNumber || '').trim();
+      if (trimmedContract) {
+        const isNumericContract = /^\d+$/.test(trimmedContract);
+        const matchedOrder = await prisma.neworder.findFirst({
+          where: {
+            bookingstatus: { notIn: ['cancelled', 'rejected', 'ملغي', 'ملغى', 'مرفوض'] },
+            OR: [
+              ...(isNumericContract ? [{ id: Number(trimmedContract) }] : []),
+              { arrivals: { some: { InternalmusanedContract: trimmedContract } } },
+            ],
+          },
+          select: { id: true },
+        });
+        if (!matchedOrder) {
+          return res.status(400).json({ error: 'رقم العقد غير موجود في النظام، يرجى اختيار عقد صحيح' });
+        }
       }
 
       const debitAmount = Number(debit || 0);
@@ -286,22 +443,51 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       await prisma.$disconnect();
     }
   } else if (req.method === 'PUT') {
+    const perm = await checkAccountingPermission(req, 'تعديل');
+    if (!perm.allowed) {
+      return res.status(perm.status).json({ error: perm.error });
+    }
     try {
       const {
         transactionDate,
+        employeeId,
         client,
         mainAccount,
         subAccount,
+        expenseType,
+        contractNumber,
+        expenseCard,
+        daftraAccountId,
+        daftraCostCenterId,
         debit,
         credit,
         attachment,
         description,
-        type
+        type,
+        deleteOldDaftraJournal
       } = req.body;
 
       // Basic validation
       if (!transactionDate) {
         return res.status(400).json({ error: 'التاريخ مطلوب' });
+      }
+
+      const trimmedContract = String(contractNumber || '').trim();
+      if (trimmedContract) {
+        const isNumericContract = /^\d+$/.test(trimmedContract);
+        const matchedOrder = await prisma.neworder.findFirst({
+          where: {
+            bookingstatus: { notIn: ['cancelled', 'rejected', 'ملغي', 'ملغى', 'مرفوض'] },
+            OR: [
+              ...(isNumericContract ? [{ id: Number(trimmedContract) }] : []),
+              { arrivals: { some: { InternalmusanedContract: trimmedContract } } },
+            ],
+          },
+          select: { id: true },
+        });
+        if (!matchedOrder) {
+          return res.status(400).json({ error: 'رقم العقد غير موجود في النظام، يرجى اختيار عقد صحيح' });
+        }
       }
 
       const debitAmount = Number(debit || 0);
@@ -313,6 +499,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
       // If explicitly marked as 'cash' record
       if (targetType === 'cash') {
+        const resolvedClientName = String(client || perm.username || '').trim();
+        const hasEmployeeId = Boolean(employeeId) && !Number.isNaN(Number(employeeId));
+        if (debitAmount > 0 && !hasEmployeeId && !resolvedClientName) {
+          return res.status(400).json({ error: 'يرجى تحديد الموظف القائم بتغذية العهدة' });
+        }
         const cashRecord = await prisma.employeeCash.findUnique({
           where: { id: transactionId },
           include: {
@@ -331,18 +522,51 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           where: { id: transactionId },
           data: {
             transactionDate: new Date(transactionDate),
+            ...(employeeId !== undefined ? { employeeId: employeeId ? Number(employeeId) : null } : {}),
             receivedAmount: debitAmount,
             expenseAmount: creditAmount,
             remainingBalance: balance,
+            ...(mainAccount !== undefined ? { mainAccount: mainAccount || '' } : {}),
+            ...(expenseType !== undefined ? { expenseType: expenseType || '' } : {}),
+            ...(contractNumber !== undefined ? { contractNumber: contractNumber || '' } : {}),
+            ...(expenseCard !== undefined ? { expenseCard: expenseCard || '' } : {}),
+            ...(daftraAccountId !== undefined ? { daftraAccountId: daftraAccountId ? String(daftraAccountId) : '' } : {}),
+            ...(daftraCostCenterId !== undefined ? { daftraCostCenterId: daftraCostCenterId ? String(daftraCostCenterId) : '' } : {}),
             description: newDesc,
             attachment: typeof attachment === 'string' ? attachment : (cashRecord.attachment || '')
-          },
+          } as any,
           include: {
             employee: { select: { id: true, name: true } }
           }
         });
 
-        const empName = updatedRecord.employee?.name || cashRecord.employee?.name || 'الموظف';
+        if (resolvedClientName) {
+          await prisma.$executeRawUnsafe(
+            'UPDATE EmployeeCash SET client = ? WHERE id = ?',
+            resolvedClientName,
+            transactionId
+          );
+        }
+
+        const empName = updatedRecord.employee?.name || cashRecord.employee?.name || resolvedClientName || 'الموظف';
+        const revertedReqs = await syncRequestsForUpdatedCash({
+          employeeCashId: transactionId,
+          newFeedAmount: debitAmount,
+          actorName: perm.username,
+        }).catch((e) => {
+          console.error('Error syncing linked requests on cash update:', e);
+          return [];
+        });
+
+        for (const revReq of revertedReqs) {
+          await logAccountingActionFromRequest(req, {
+            action: `إعادة طلب داخلي لقيد التنفيذ بعد تعديل التغذية - ${revReq.requestNumber}`,
+            actionType: 'revert_internal_request',
+            actionStatus: 'success',
+            actionAmount: debitAmount,
+            actionNotes: `تم تعديل مبلغ حركة التغذية #${transactionId} إلى ${debitAmount} وأُعيد الطلب (${revReq.requestNumber}) إلى قيد التنفيذ`,
+          });
+        }
         await logAccountingActionFromRequest(req, {
           action: `تعديل سجل عهدة موظف - الموظف: ${empName}`,
           actionType: 'update_employee_cash',
@@ -359,6 +583,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             userId: userId,
           });
         }
+
+        await checkAndNotifyCustodyLowBalance().catch((e) =>
+          console.error('Custody monitor error:', e)
+        );
 
         return res.status(200).json({
           message: 'تم تحديث السجل بنجاح',
@@ -381,25 +609,46 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
         const oldDesc = detailRecord.description || '';
         const newDesc = typeof description === 'string' ? description : oldDesc;
+        const wasPostedToDaftra = Boolean(
+          detailRecord.daftraJournalId && String(detailRecord.daftraJournalId).trim() !== ''
+        );
 
         const updatedRecord = await prisma.employeeCashDetail.update({
           where: { id: transactionId },
           data: {
             date: new Date(transactionDate),
             month: new Date(transactionDate).toLocaleDateString('ar-SA', { month: 'long' }),
+            ...(employeeId !== undefined ? { employeeId: employeeId ? Number(employeeId) : null } : {}),
             mainAccount: mainAccount || '',
-            subAccount: subAccount || '',
+            subAccount: subAccount || expenseType || '',
+            ...(expenseType !== undefined ? { expenseType: expenseType || '' } : {}),
+            ...(contractNumber !== undefined ? { contractNumber: contractNumber || '' } : {}),
+            ...(expenseCard !== undefined ? { expenseCard: expenseCard || '' } : {}),
+            ...(daftraAccountId !== undefined ? { daftraAccountId: daftraAccountId ? String(daftraAccountId) : '' } : {}),
+            ...(daftraCostCenterId !== undefined ? { daftraCostCenterId: daftraCostCenterId ? String(daftraCostCenterId) : '' } : {}),
+            ...(wasPostedToDaftra ? { daftraJournalId: '' } : {}),
             client: client || '',
             debit: debitAmount,
             credit: creditAmount,
             balance: balance,
             description: newDesc,
             attachment: typeof attachment === 'string' ? attachment : ''
-          },
+          } as any,
           include: {
             employee: { select: { id: true, name: true } }
           }
         });
+
+        let daftraDeleteResult: { deleted: boolean; message: string } | null = null;
+        if (wasPostedToDaftra) {
+          daftraDeleteResult = await handlePostedExpenseEdited({
+            detailRecord,
+            newAmount: creditAmount || debitAmount,
+            newDesc,
+            deleteOldDaftraJournal: deleteOldDaftraJournal === true,
+            actorName: perm.username,
+          });
+        }
 
         const empName = updatedRecord.employee?.name || detailRecord.employee?.name || 'الموظف';
         await logAccountingActionFromRequest(req, {
@@ -418,6 +667,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             userId: userId,
           });
         }
+
+        await checkAndNotifyCustodyLowBalance().catch((e) =>
+          console.error('Custody monitor error:', e)
+        );
 
         return res.status(200).json({
           message: 'تم تحديث السجل بنجاح',
@@ -461,6 +714,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           actionNotes: `تعديل حركة عهدة #${transactionId} للموظف (${empName}) - العميل: ${client || '—'} - البيان السابق: "${oldDesc}" -> البيان الجديد: "${newDesc}" - مدين: ${debitAmount}، دائن: ${creditAmount}`,
         });
 
+        await checkAndNotifyCustodyLowBalance().catch((e) =>
+          console.error('Custody monitor error:', e)
+        );
+
         return res.status(200).json({
           message: 'تم تحديث السجل بنجاح',
           record: updatedRecord
@@ -473,6 +730,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       });
 
       if (cashRecord) {
+        const resolvedClientName = String(client || perm.username || '').trim();
         const oldDesc = cashRecord.description || '';
         const newDesc = typeof description === 'string' ? description : oldDesc;
 
@@ -489,7 +747,33 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           include: { employee: { select: { id: true, name: true } } }
         });
 
-        const empName = updatedRecord.employee?.name || cashRecord.employee?.name || 'الموظف';
+        if (resolvedClientName) {
+          await prisma.$executeRawUnsafe(
+            'UPDATE EmployeeCash SET client = ? WHERE id = ?',
+            resolvedClientName,
+            transactionId
+          );
+        }
+
+        const empName = updatedRecord.employee?.name || cashRecord.employee?.name || resolvedClientName || 'الموظف';
+        const revertedReqs = await syncRequestsForUpdatedCash({
+          employeeCashId: transactionId,
+          newFeedAmount: debitAmount,
+          actorName: perm.username,
+        }).catch((e) => {
+          console.error('Error syncing linked requests on cash update:', e);
+          return [];
+        });
+
+        for (const revReq of revertedReqs) {
+          await logAccountingActionFromRequest(req, {
+            action: `إعادة طلب داخلي لقيد التنفيذ بعد تعديل التغذية - ${revReq.requestNumber}`,
+            actionType: 'revert_internal_request',
+            actionStatus: 'success',
+            actionAmount: debitAmount,
+            actionNotes: `تم تعديل مبلغ حركة التغذية #${transactionId} إلى ${debitAmount} وأُعيد الطلب (${revReq.requestNumber}) إلى قيد التنفيذ`,
+          });
+        }
         await logAccountingActionFromRequest(req, {
           action: `تعديل سجل عهدة موظف - الموظف: ${empName}`,
           actionType: 'update_employee_cash',
@@ -497,6 +781,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           actionAmount: debitAmount || creditAmount,
           actionNotes: `تعديل عهدة نقدية #${transactionId} للموظف (${empName}) - البيان السابق: "${oldDesc}" -> البيان الجديد: "${newDesc}" - المبلغ المستلم: ${debitAmount}، المصروف: ${creditAmount}`,
         });
+
+        await checkAndNotifyCustodyLowBalance().catch((e) =>
+          console.error('Custody monitor error:', e)
+        );
 
         return res.status(200).json({
           message: 'تم تحديث السجل بنجاح',
@@ -516,6 +804,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       await prisma.$disconnect();
     }
   } else if (req.method === 'DELETE') {
+    const perm = await checkAccountingPermission(req, 'حذف');
+    if (!perm.allowed) {
+      return res.status(perm.status).json({ error: perm.error });
+    }
     try {
       const transactionId = Number(id);
       const targetType = (req.query.type as string) || (req.body?.type as string);
@@ -540,6 +832,25 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           where: { id: transactionId }
         });
 
+        const revertedReqs = await revertRequestsForDeletedCash({
+          employeeCashId: transactionId,
+          deletedAmount: amount,
+          actorName: perm.username,
+        }).catch((e) => {
+          console.error('Error reverting linked requests:', e);
+          return [];
+        });
+
+        for (const revReq of revertedReqs) {
+          await logAccountingActionFromRequest(req, {
+            action: `إعادة طلب داخلي لقيد التنفيذ بعد حذف التغذية - ${revReq.requestNumber}`,
+            actionType: 'revert_internal_request',
+            actionStatus: 'success',
+            actionAmount: amount,
+            actionNotes: `تم حذف حركة تغذية العهدة #${transactionId} وأُعيد الطلب (${revReq.requestNumber}) إلى قيد التنفيذ`,
+          });
+        }
+
         await logAccountingActionFromRequest(req, {
           action: `حذف سجل عهدة موظف - الموظف: ${empName}`,
           actionType: 'delete_employee_cash',
@@ -556,6 +867,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             userId: userId,
           });
         }
+
+        await checkAndNotifyCustodyLowBalance().catch((e) =>
+          console.error('Custody monitor error:', e)
+        );
 
         return res.status(200).json({ message: 'تم حذف السجل بنجاح' });
       }
@@ -575,9 +890,28 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         const amount = Number(detailRecord.debit) || Number(detailRecord.credit) || 0;
         const desc = detailRecord.description || '';
 
+        const prevRows = await prisma.$queryRawUnsafe<Array<{ previousDaftraJournalId: string | null }>>(
+          'SELECT previousDaftraJournalId FROM EmployeeCashDetail WHERE id = ? LIMIT 1',
+          transactionId
+        ).catch(() => []);
+        const effectiveJournalId = String(
+          detailRecord.daftraJournalId || prevRows?.[0]?.previousDaftraJournalId || ''
+        ).trim();
+
         await prisma.employeeCashDetail.delete({
           where: { id: transactionId }
         });
+
+        const deleteFromDaftra =
+          req.query.deleteDaftraJournal === 'true' || req.body?.deleteDaftraJournal === true;
+        if (effectiveJournalId !== '') {
+          await handlePostedExpenseDeleted({
+            detailRecord,
+            overrideJournalId: effectiveJournalId,
+            deleteJournalFromDaftra: deleteFromDaftra,
+            actorName: perm.username,
+          });
+        }
 
         await logAccountingActionFromRequest(req, {
           action: `حذف حركة تفاصيل عهدة - الموظف: ${empName}`,
@@ -595,6 +929,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             userId: userId,
           });
         }
+
+        await checkAndNotifyCustodyLowBalance().catch((e) =>
+          console.error('Custody monitor error:', e)
+        );
 
         return res.status(200).json({ message: 'تم حذف السجل بنجاح' });
       }
@@ -610,9 +948,28 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         const amount = Number(detailRecord.debit) || Number(detailRecord.credit) || 0;
         const desc = detailRecord.description || '';
 
+        const prevRows = await prisma.$queryRawUnsafe<Array<{ previousDaftraJournalId: string | null }>>(
+          'SELECT previousDaftraJournalId FROM EmployeeCashDetail WHERE id = ? LIMIT 1',
+          transactionId
+        ).catch(() => []);
+        const effectiveJournalId = String(
+          detailRecord.daftraJournalId || prevRows?.[0]?.previousDaftraJournalId || ''
+        ).trim();
+
         await prisma.employeeCashDetail.delete({
           where: { id: transactionId }
         });
+
+        const deleteFromDaftra =
+          req.query.deleteDaftraJournal === 'true' || req.body?.deleteDaftraJournal === true;
+        if (effectiveJournalId !== '') {
+          await handlePostedExpenseDeleted({
+            detailRecord,
+            overrideJournalId: effectiveJournalId,
+            deleteJournalFromDaftra: deleteFromDaftra,
+            actorName: perm.username,
+          });
+        }
 
         await logAccountingActionFromRequest(req, {
           action: `حذف حركة تفاصيل عهدة - الموظف: ${empName}`,
@@ -630,6 +987,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             userId: userId,
           });
         }
+
+        await checkAndNotifyCustodyLowBalance().catch((e) =>
+          console.error('Custody monitor error:', e)
+        );
 
         return res.status(200).json({ message: 'تم حذف السجل بنجاح' });
       }
@@ -648,6 +1009,25 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           where: { id: transactionId }
         });
 
+        const revertedReqs = await revertRequestsForDeletedCash({
+          employeeCashId: transactionId,
+          deletedAmount: amount,
+          actorName: perm.username,
+        }).catch((e) => {
+          console.error('Error reverting linked requests:', e);
+          return [];
+        });
+
+        for (const revReq of revertedReqs) {
+          await logAccountingActionFromRequest(req, {
+            action: `إعادة طلب داخلي لقيد التنفيذ بعد حذف التغذية - ${revReq.requestNumber}`,
+            actionType: 'revert_internal_request',
+            actionStatus: 'success',
+            actionAmount: amount,
+            actionNotes: `تم حذف حركة تغذية العهدة #${transactionId} وأُعيد الطلب (${revReq.requestNumber}) إلى قيد التنفيذ`,
+          });
+        }
+
         await logAccountingActionFromRequest(req, {
           action: `حذف سجل عهدة موظف - الموظف: ${empName}`,
           actionType: 'delete_employee_cash',
@@ -664,6 +1044,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             userId: userId,
           });
         }
+
+        await checkAndNotifyCustodyLowBalance().catch((e) =>
+          console.error('Custody monitor error:', e)
+        );
 
         return res.status(200).json({ message: 'تم حذف السجل بنجاح' });
       }

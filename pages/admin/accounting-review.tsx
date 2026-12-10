@@ -19,7 +19,11 @@ export default function AccountingReviewPage() {
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [orders, setOrders] = useState<any[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(true);
+  const [expenses, setExpenses] = useState<any[]>([]);
+  const [loadingExpenses, setLoadingExpenses] = useState(true);
   const [activeTab, setActiveTab] = useState<'pending' | 'posted'>('pending');
+  const [subTab, setSubTab] = useState<'contracts' | 'expenses' | 'feeds'>('contracts');
+  const [feeds, setFeeds] = useState<any[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
@@ -196,6 +200,7 @@ export default function AccountingReviewPage() {
           if (data.user?.username) setCurrentUserName(data.user.username);
 
           fetchOrders();
+          fetchExpenses();
           fetchDaftraData();
         } else {
           router.push('/admin/login');
@@ -228,6 +233,51 @@ export default function AccountingReviewPage() {
       console.error('Error fetching orders:', err);
     } finally {
       setLoadingOrders(false);
+    }
+  };
+
+  const fetchExpenses = async () => {
+    setLoadingExpenses(true);
+    try {
+      const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const [expRes, delRes, feedsRes] = await Promise.all([
+        axios.get('/api/admin/expenses-for-accounting', { headers }),
+        axios.get('/api/admin/deleted-posted-expenses', { headers }).catch(() => ({ data: [] })),
+        axios.get('/api/admin/feeds-for-accounting', { headers }).catch(() => ({ data: [] })),
+      ]);
+      setExpenses(expRes.data || []);
+      setDeletedPostedExpenses(Array.isArray(delRes.data) ? delRes.data : []);
+      setFeeds(Array.isArray(feedsRes.data) ? feedsRes.data : []);
+    } catch (err) {
+      console.error('Error fetching expenses:', err);
+    } finally {
+      setLoadingExpenses(false);
+    }
+  };
+
+  const handleResolveDeletedExpense = async (
+    id: number,
+    action: 'delete_from_daftra' | 'keep'
+  ) => {
+    setResolvingDeletedId(id);
+    try {
+      const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const res = await axios.post(
+        '/api/admin/deleted-posted-expenses',
+        { id, action },
+        { headers }
+      );
+      showToast(res.data?.message || 'تم تنفيذ الإجراء بنجاح', 'success');
+      setDeletedPostedExpenses((prev) => prev.filter((item) => item.id !== id));
+    } catch (err: any) {
+      showToast(
+        err.response?.data?.error || 'حدث خطأ أثناء معالجة القيد المحذوف',
+        'error'
+      );
+    } finally {
+      setResolvingDeletedId(null);
     }
   };
 
@@ -418,32 +468,389 @@ export default function AccountingReviewPage() {
   };
 
   const openManualModal = (order: any) => {
+    setManualTargetExpense(null);
     setManualTargetOrder(order);
     setManualJournalNumber('');
     setManualNotes('');
     setIsManualModalOpen(true);
   };
 
+  // Manual Post Expense support
+  const [manualTargetExpense, setManualTargetExpense] = useState<any>(null);
+
+  // Expense Review & Post Modal State
+  const [selectedExpense, setSelectedExpense] = useState<any>(null);
+  const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
+  const [submittingExpenseJournal, setSubmittingExpenseJournal] = useState(false);
+  const [includeExpenseVat, setIncludeExpenseVat] = useState(false);
+  const [deletePreviousDaftraJournal, setDeletePreviousDaftraJournal] = useState(false);
+  const [deletedPostedExpenses, setDeletedPostedExpenses] = useState<any[]>([]);
+  const [resolvingDeletedId, setResolvingDeletedId] = useState<number | null>(null);
+  const [expenseJournalData, setExpenseJournalData] = useState<{
+    date: string;
+    notes: string;
+    lines: Array<{
+      account_id: string;
+      cost_center_id: string;
+      notes: string;
+      debit: number | string;
+      credit: number | string;
+    }>;
+  }>({
+    date: new Date().toISOString().split('T')[0],
+    notes: '',
+    lines: [],
+  });
+
+  const handleExpenseLineChange = (index: number, field: string, value: any) => {
+    setExpenseJournalData((prev) => {
+      const updated = [...prev.lines];
+      updated[index] = { ...updated[index], [field]: value };
+      return { ...prev, lines: updated };
+    });
+  };
+
+  const findMatchingCostCenterId = (contractNum: string, clientName: string): string => {
+    if (!costCenters || costCenters.length === 0) return '';
+    const normContract = (contractNum || '').replace(/\D/g, '');
+    const cleanClient = (clientName || '').trim();
+    const normClient = normalizeArabic(cleanClient);
+
+    // 1. Strict match by contract number first (since Daftra cost centers include "Client Name + Contract Number")
+    if (normContract) {
+      const matchedByContract = costCenters.find((cc: any) => {
+        const c = cc.CostCenter || cc;
+        const name = (c.name || '').trim();
+        const nameDigits = name.replace(/\D/g, '');
+        const codeDigits = String(c.code || '').replace(/\D/g, '');
+        return (
+          nameDigits === normContract ||
+          codeDigits === normContract ||
+          (normContract.length >= 5 && (nameDigits.includes(normContract) || codeDigits.includes(normContract)))
+        );
+      });
+      if (matchedByContract) {
+        const c = matchedByContract.CostCenter || matchedByContract;
+        return String(c.id || '');
+      }
+      // Do not fall back to client name when a specific contract number was given,
+      // so we never attach a different contract's cost center.
+      return '';
+    }
+
+    // 2. Fallback to client name only if no contract number is present
+    if (normClient && normClient.length >= 3) {
+      const matchedByClient = costCenters.find((cc: any) => {
+        const c = cc.CostCenter || cc;
+        const normName = normalizeArabic((c.name || '').trim());
+        if (normName.includes(normClient)) return true;
+        const clientWords = cleanClient.split(/\s+/).filter((w: string) => w.length >= 3);
+        return clientWords.length > 0 && clientWords.every((w: string) => normName.includes(normalizeArabic(w)));
+      });
+      if (matchedByClient) {
+        const c = matchedByClient.CostCenter || matchedByClient;
+        return String(c.id || '');
+      }
+    }
+
+    return '';
+  };
+
+  const openExpenseReviewModal = (exp: any) => {
+    setSelectedExpense(exp);
+    const matchedCostCenterId =
+      exp.daftraCostCenterId ||
+      findMatchingCostCenterId(exp.contractNumber || '', exp.contractClientName || '');
+
+    // Auto-match Daftra account by 16-digit card number (or last 4 digits), then fallback to saved cache
+    let matchedCreditAccId = '';
+    const cardDigits = String(exp.expenseCardNumber || '').replace(/\D/g, '');
+    if (cardDigits.length >= 4 && accountOptions.length > 0) {
+      const byFullCard = accountOptions.find((acc: any) =>
+        String(acc.label || '').replace(/\D/g, '').includes(cardDigits)
+      );
+      if (byFullCard) {
+        matchedCreditAccId = String(byFullCard.value);
+      }
+    }
+    if (!matchedCreditAccId && exp.expenseCard && accountOptions.length > 0) {
+      const last4Match = String(exp.expenseCard).match(/(\d{4})\s*$/);
+      if (last4Match) {
+        const last4 = last4Match[1];
+        const byLast4 = accountOptions.find((acc: any) => {
+          const namePart = String(acc.label || '').split(' - ')[0] || '';
+          return namePart.replace(/\D/g, '').endsWith(last4) || namePart.includes(last4);
+        });
+        if (byLast4) {
+          matchedCreditAccId = String(byLast4.value);
+        }
+      }
+    }
+    if (!matchedCreditAccId) {
+      try {
+        if (exp.expenseCard) {
+          matchedCreditAccId = localStorage.getItem(`daftra_card_acc_${exp.expenseCard}`) || '';
+        }
+      } catch {}
+    }
+
+    const amt = Number(exp.amount || 0);
+    const generalNotes = `${exp.expenseType || 'مصروف عهدة'}${exp.contractNumber ? ` - عقد #${exp.contractNumber}` : ''}${exp.description ? ` - ${exp.description}` : ''}`;
+
+    setIncludeExpenseVat(false);
+    setDeletePreviousDaftraJournal(false);
+    setExpenseJournalData({
+      date: exp.isoDate || new Date().toISOString().split('T')[0],
+      notes: generalNotes,
+      lines: [
+        {
+          account_id: exp.daftraAccountId ? String(exp.daftraAccountId) : '',
+          cost_center_id: matchedCostCenterId,
+          notes: generalNotes,
+          debit: amt.toFixed(2),
+          credit: '0.00',
+        },
+        {
+          account_id: matchedCreditAccId,
+          cost_center_id: matchedCostCenterId,
+          notes: `صرف من ${exp.expenseCard || 'العهدة'}`,
+          debit: '0.00',
+          credit: amt.toFixed(2),
+        },
+      ],
+    });
+    setIsExpenseModalOpen(true);
+  };
+
+  const openFeedModal = (feed: any) => {
+    setSelectedExpense({ ...feed, isFeed: true, expenseType: 'تغذية عهدة' });
+    const amt = Number(feed.amount || 0);
+
+    let matchedCardAccId = '';
+    const cardDigits = String(feed.expenseCardNumber || '').replace(/\D/g, '');
+    if (cardDigits) {
+      const byFull = accountOptions.find((acc: any) =>
+        String(acc.label || '').replace(/\D/g, '').includes(cardDigits)
+      );
+      if (byFull) matchedCardAccId = String(byFull.value);
+    }
+    if (!matchedCardAccId && feed.expenseCard) {
+      const cardStr = String(feed.expenseCard);
+      const last4Match = cardStr.match(/(\d{4})\s*$/);
+      if (last4Match) {
+        const last4 = last4Match[1];
+        const byLast4 = accountOptions.find((acc: any) => String(acc.label || '').includes(last4));
+        if (byLast4) matchedCardAccId = String(byLast4.value);
+      }
+    }
+
+    const creditAccId = feed.daftraAccountId ? String(feed.daftraAccountId) : '';
+    const desc = feed.description ? `تغذية العهدة - ${feed.description}` : 'تغذية العهدة';
+
+    setIncludeExpenseVat(false);
+    setDeletePreviousDaftraJournal(false);
+    setExpenseJournalData({
+      date: feed.isoDate || new Date().toISOString().split('T')[0],
+      notes: desc,
+      lines: [
+        {
+          account_id: matchedCardAccId,
+          cost_center_id: '',
+          notes: desc,
+          debit: amt.toFixed(2),
+          credit: '0.00',
+        },
+        {
+          account_id: creditAccId,
+          cost_center_id: '',
+          notes: desc,
+          debit: '0.00',
+          credit: amt.toFixed(2),
+        },
+      ],
+    });
+    setIsExpenseModalOpen(true);
+  };
+
+  const handleToggleExpenseVat = (enabled: boolean) => {
+    setIncludeExpenseVat(enabled);
+    if (!selectedExpense) return;
+    const totalAmt = Number(selectedExpense.amount || 0);
+
+    setExpenseJournalData((prev) => {
+      const expenseLine = prev.lines[0] || {
+        account_id: selectedExpense.daftraAccountId ? String(selectedExpense.daftraAccountId) : '',
+        cost_center_id: '',
+        notes: prev.notes,
+        debit: totalAmt.toFixed(2),
+        credit: '0.00',
+      };
+      const creditLine = prev.lines[prev.lines.length - 1] || {
+        account_id: '',
+        cost_center_id: expenseLine.cost_center_id || '',
+        notes: `صرف من ${selectedExpense.expenseCard || 'العهدة'}`,
+        debit: '0.00',
+        credit: totalAmt.toFixed(2),
+      };
+
+      if (enabled) {
+        const netAmt = parseFloat((totalAmt / 1.15).toFixed(2));
+        const vatAmt = parseFloat((totalAmt - netAmt).toFixed(2));
+        const vatAccount = accountOptions.find(
+          (acc: any) =>
+            String(acc.label || '').includes('215002') ||
+            String(acc.label || '').includes('ضريبة المشتريات')
+        );
+
+        return {
+          ...prev,
+          lines: [
+            {
+              ...expenseLine,
+              debit: netAmt.toFixed(2),
+              credit: '0.00',
+            },
+            {
+              account_id: vatAccount ? String(vatAccount.value) : '',
+              cost_center_id: expenseLine.cost_center_id || '',
+              notes: `ضريبة القيمة المضافة 15% - ${selectedExpense.expenseType || 'مصروف'}`,
+              debit: vatAmt.toFixed(2),
+              credit: '0.00',
+            },
+            {
+              ...creditLine,
+              debit: '0.00',
+              credit: totalAmt.toFixed(2),
+            },
+          ],
+        };
+      } else {
+        return {
+          ...prev,
+          lines: [
+            {
+              ...expenseLine,
+              debit: totalAmt.toFixed(2),
+              credit: '0.00',
+            },
+            {
+              ...creditLine,
+              debit: '0.00',
+              credit: totalAmt.toFixed(2),
+            },
+          ],
+        };
+      }
+    });
+  };
+
+  const handlePostExpenseJournal = async () => {
+    if (!selectedExpense) return;
+    if (expenseJournalData.lines.some((l) => !l.account_id)) {
+      showToast('يرجى تحديد الحساب المحاسبي لجميع الأسطر', 'warning');
+      return;
+    }
+
+    const totalDebit = expenseJournalData.lines.reduce((s, l) => s + (Number(l.debit) || 0), 0);
+    const totalCredit = expenseJournalData.lines.reduce((s, l) => s + (Number(l.credit) || 0), 0);
+    if (Math.abs(totalDebit - totalCredit) > 0.01 || totalDebit <= 0) {
+      showToast('القيد المحاسبي غير متزن! يجب أن يتساوى إجمالي المدين مع إجمالي الدائن.', 'error');
+      return;
+    }
+
+    setSubmittingExpenseJournal(true);
+    try {
+      const creditAccId = expenseJournalData.lines[expenseJournalData.lines.length - 1]?.account_id;
+      if (selectedExpense.expenseCard && creditAccId) {
+        try {
+          localStorage.setItem(`daftra_card_acc_${selectedExpense.expenseCard}`, String(creditAccId));
+        } catch {}
+      }
+
+      const payload: any = {
+        ...(selectedExpense.isFeed
+          ? { feedId: selectedExpense.id }
+          : { expenseId: selectedExpense.id }),
+        expenseType: selectedExpense.expenseType,
+        expenseCard: selectedExpense.expenseCard,
+        contractNumber: selectedExpense.contractNumber || '',
+        date: expenseJournalData.date,
+        notes: expenseJournalData.notes,
+        userId: currentUserId,
+        totalAmount: totalDebit,
+        deletePreviousDaftraJournal: Boolean(
+          selectedExpense.previousDaftraJournalId && deletePreviousDaftraJournal
+        ),
+        previousDaftraJournalId: selectedExpense.previousDaftraJournalId || '',
+        lines: expenseJournalData.lines.map((l) => ({
+          account_id: Number(l.account_id),
+          debit: Number(l.debit) || 0,
+          credit: Number(l.credit) || 0,
+          cost_center_id: l.cost_center_id ? Number(l.cost_center_id) : undefined,
+          notes: l.notes,
+        })),
+      };
+
+      const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+      await axios.post('/api/daftra/journal-entries', payload, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      showToast('تم ترحيل قيد مصروف العهدة إلى دفترة بنجاح!', 'success');
+      setIsExpenseModalOpen(false);
+      fetchExpenses();
+    } catch (err: any) {
+      console.error('Error posting expense journal:', err);
+      showToast(err.response?.data?.message || 'حدث خطأ أثناء ترحيل المصروف لدفترة', 'error');
+    } finally {
+      setSubmittingExpenseJournal(false);
+    }
+  };
+
+  const openManualExpenseModal = (exp: any) => {
+    setManualTargetOrder(null);
+    setManualTargetExpense(exp);
+    setManualJournalNumber('');
+    setManualNotes('');
+    setIsManualModalOpen(true);
+  };
+
   const handleMarkManuallyPosted = async () => {
-    if (!manualTargetOrder) return;
+    if (!manualTargetOrder && !manualTargetExpense) return;
     setSubmittingManual(true);
     try {
-      const contractNumber = manualTargetOrder.arrivals?.[0]?.InternalmusanedContract || '';
-      const clientName = manualTargetOrder.ClientName || manualTargetOrder.client?.fullname || '';
-      const res = await axios.post('/api/daftra/mark-manually-posted', {
-        orderId: manualTargetOrder.id,
-        daftraJournalNumber: manualJournalNumber,
-        notes: manualNotes,
-        userId: currentUserId,
-        clientName,
-        contractNumber
-      });
-      showToast(res.data.message || 'تم تعيين القيد كمرحل مسبقاً بنجاح!', 'success');
-      setIsManualModalOpen(false);
-      if (isModalOpen && selectedOrder?.id === manualTargetOrder.id) {
-        setIsModalOpen(false);
+      if (manualTargetExpense) {
+        const res = await axios.post('/api/daftra/mark-manually-posted', {
+          expenseId: manualTargetExpense.id,
+          expenseType: manualTargetExpense.expenseType,
+          daftraJournalNumber: manualJournalNumber,
+          notes: manualNotes,
+          userId: currentUserId,
+        });
+        showToast(res.data.message || 'تم نقل المصروف لقائمة القيود المرحلة بنجاح!', 'success');
+        setIsManualModalOpen(false);
+        setManualTargetExpense(null);
+        if (isExpenseModalOpen && selectedExpense?.id === manualTargetExpense.id) {
+          setIsExpenseModalOpen(false);
+        }
+        fetchExpenses();
+      } else if (manualTargetOrder) {
+        const contractNumber = manualTargetOrder.arrivals?.[0]?.InternalmusanedContract || '';
+        const clientName = manualTargetOrder.ClientName || manualTargetOrder.client?.fullname || '';
+        const res = await axios.post('/api/daftra/mark-manually-posted', {
+          orderId: manualTargetOrder.id,
+          daftraJournalNumber: manualJournalNumber,
+          notes: manualNotes,
+          userId: currentUserId,
+          clientName,
+          contractNumber
+        });
+        showToast(res.data.message || 'تم تعيين القيد كمرحل مسبقاً بنجاح!', 'success');
+        setIsManualModalOpen(false);
+        if (isModalOpen && selectedOrder?.id === manualTargetOrder.id) {
+          setIsModalOpen(false);
+        }
+        fetchOrders();
       }
-      fetchOrders();
     } catch (err: any) {
       console.error('Error marking as manually posted:', err);
       showToast(err.response?.data?.message || 'فشل في تحديث حالة القيد', 'error');
@@ -1139,7 +1546,43 @@ export default function AccountingReviewPage() {
   const pendingOrders = orders.filter(order => !order.isJournalPosted && order.AmountWithoutTax != null && order.TaxAmount != null);
   const postedOrders = orders.filter(order => !!order.isJournalPosted && order.AmountWithoutTax != null && order.TaxAmount != null);
 
+  const pendingExpenses = expenses.filter(exp => !exp.isJournalPosted);
+  const postedExpenses = expenses.filter(exp => !!exp.isJournalPosted);
+
+  const pendingFeeds = feeds.filter(f => !f.isJournalPosted);
+  const postedFeeds = feeds.filter(f => !!f.isJournalPosted);
+
   const currentList = activeTab === 'pending' ? pendingOrders : postedOrders;
+  const currentExpenseList = activeTab === 'pending' ? pendingExpenses : postedExpenses;
+  const currentFeedList = activeTab === 'pending' ? pendingFeeds : postedFeeds;
+
+  const filteredFeeds = currentFeedList.filter(f => {
+    if (!searchTerm.trim()) return true;
+    const term = searchTerm.toLowerCase();
+    return (
+      String(f.id).includes(term) ||
+      (f.mainAccount || '').toLowerCase().includes(term) ||
+      (f.expenseCard || '').toLowerCase().includes(term) ||
+      (f.employeeName || '').toLowerCase().includes(term) ||
+      (f.description || '').toLowerCase().includes(term) ||
+      (f.daftraJournalId || '').toLowerCase().includes(term)
+    );
+  });
+
+  const filteredExpenses = currentExpenseList.filter(exp => {
+    if (!searchTerm.trim()) return true;
+    const term = searchTerm.toLowerCase();
+    return (
+      String(exp.id).includes(term) ||
+      (exp.expenseType || '').toLowerCase().includes(term) ||
+      (exp.mainAccount || '').toLowerCase().includes(term) ||
+      (exp.contractNumber || '').toLowerCase().includes(term) ||
+      (exp.expenseCard || '').toLowerCase().includes(term) ||
+      (exp.employeeName || '').toLowerCase().includes(term) ||
+      (exp.description || '').toLowerCase().includes(term) ||
+      (exp.daftraJournalId || '').toLowerCase().includes(term)
+    );
+  });
 
   const filteredOrders = currentList.filter(order => {
     if (!searchTerm.trim()) return true;
@@ -1159,14 +1602,24 @@ export default function AccountingReviewPage() {
   // Reset pagination on tab or search change
   useEffect(() => {
     setCurrentPage(1);
-  }, [activeTab, searchTerm]);
+  }, [activeTab, subTab, searchTerm]);
 
-  const totalCount = filteredOrders.length;
+  const totalCount =
+    subTab === 'contracts'
+      ? filteredOrders.length
+      : subTab === 'expenses'
+      ? filteredExpenses.length
+      : filteredFeeds.length;
+  const paginatedFeeds = filteredFeeds.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const paginatedOrders = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
     return filteredOrders.slice(start, start + pageSize);
   }, [filteredOrders, currentPage, pageSize]);
+  const paginatedExpenses = useMemo(() => {
+    const start = (currentPage - 1) * pageSize;
+    return filteredExpenses.slice(start, start + pageSize);
+  }, [filteredExpenses, currentPage, pageSize]);
 
   if (checkingAuth) {
     return (
@@ -1330,7 +1783,7 @@ export default function AccountingReviewPage() {
             </div>
 
             {/* Navigation Tabs Bar */}
-            <div className="flex items-center gap-2 mb-6 border-b border-gray-200">
+            <div className="flex items-center gap-2 mb-4 border-b border-gray-200">
               <button
                 onClick={() => setActiveTab('pending')}
                 className={`group relative flex items-center gap-2.5 px-5 py-3.5 text-sm font-bold transition-all border-b-2 -mb-px ${
@@ -1342,13 +1795,13 @@ export default function AccountingReviewPage() {
                 <svg className={`w-4 h-4 ${activeTab === 'pending' ? 'text-[#1A4D4F]' : 'text-gray-400 group-hover:text-gray-600'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
-                <span>العقود بانتظار الترحيل</span>
+                <span>قيود بانتظار الترحيل</span>
                 <span className={`px-2 py-0.5 text-xs font-extrabold rounded-full transition ${
                   activeTab === 'pending'
                     ? 'bg-[#1A4D4F] text-white shadow-sm'
                     : 'bg-gray-100 text-gray-600 group-hover:bg-gray-200'
                 }`}>
-                  {pendingOrders.length}
+                  {pendingOrders.length + pendingExpenses.length}
                 </span>
               </button>
 
@@ -1363,18 +1816,72 @@ export default function AccountingReviewPage() {
                 <svg className={`w-4 h-4 ${activeTab === 'posted' ? 'text-emerald-600' : 'text-gray-400 group-hover:text-gray-600'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
-                <span>القيود المرحلة لدفترة ERP</span>
+                <span>قيود مرحلة</span>
                 <span className={`px-2 py-0.5 text-xs font-extrabold rounded-full transition ${
                   activeTab === 'posted'
                     ? 'bg-emerald-600 text-white shadow-sm'
                     : 'bg-emerald-100 text-emerald-700 group-hover:bg-emerald-200'
                 }`}>
-                  {postedOrders.length}
+                  {postedOrders.length + postedExpenses.length}
                 </span>
               </button>
             </div>
 
-            {/* Tab Content: Orders Table */}
+            {/* Sub-Tabs: عقود استقدام / مصروفات عهدة */}
+            <div className="flex flex-wrap items-center gap-2 mb-5">
+              <button
+                type="button"
+                onClick={() => setSubTab('contracts')}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all border ${
+                  subTab === 'contracts'
+                    ? 'bg-[#1A4D4F] text-white border-[#1A4D4F] shadow-sm'
+                    : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                }`}
+              >
+                <span>عقود استقدام</span>
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                  subTab === 'contracts' ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-700'
+                }`}>
+                  {activeTab === 'pending' ? pendingOrders.length : postedOrders.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSubTab('expenses')}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all border ${
+                  subTab === 'expenses'
+                    ? 'bg-[#1A4D4F] text-white border-[#1A4D4F] shadow-sm'
+                    : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                }`}
+              >
+                <span>مصروفات عهدة</span>
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                  subTab === 'expenses' ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-700'
+                }`}>
+                  {activeTab === 'pending' ? pendingExpenses.length : postedExpenses.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSubTab('feeds')}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all border ${
+                  subTab === 'feeds'
+                    ? 'bg-[#1A4D4F] text-white border-[#1A4D4F] shadow-sm'
+                    : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                }`}
+              >
+                <span>تغذية العهدة</span>
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                  subTab === 'feeds' ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-700'
+                }`}>
+                  {activeTab === 'pending' ? pendingFeeds.length : postedFeeds.length}
+                </span>
+              </button>
+            </div>
+
+            {/* Tab Content */}
             <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
               {/* Search & Filter Toolbar */}
               <div className="p-4 sm:p-5 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-gray-50/50">
@@ -1383,7 +1890,11 @@ export default function AccountingReviewPage() {
                     type="text"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="بحث باسم العميل، رقم العقد، رقم القيد، المكتب..."
+                    placeholder={
+                      subTab === 'contracts'
+                        ? 'بحث باسم العميل، رقم العقد، رقم القيد، المكتب...'
+                        : 'بحث بنوع المصروف، الحساب، رقم العقد، البطاقة، البيان...'
+                    }
                     className="w-full pr-10 pl-4 py-2 border border-gray-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-transparent transition"
                   />
                   <div className="absolute right-3 top-2.5 text-gray-400">
@@ -1394,13 +1905,323 @@ export default function AccountingReviewPage() {
                 </div>
 
                 <div className="flex items-center gap-2 text-xs text-gray-500 font-medium">
-                  <span>عدد العقود المعروضة:</span>
+                  <span>{subTab === 'contracts' ? 'عدد العقود المعروضة:' : 'عدد المصروفات المعروضة:'}</span>
                   <span className="font-bold text-gray-900 px-2 py-1 bg-white rounded-lg border border-gray-200 shadow-2xs">
-                    {paginatedOrders.length} من {totalCount}
+                    {subTab === 'contracts'
+                      ? `${paginatedOrders.length} من ${totalCount}`
+                      : `${paginatedExpenses.length} من ${totalCount}`}
                   </span>
                 </div>
               </div>
 
+              {subTab === 'expenses' && deletedPostedExpenses.length > 0 && (
+                <div className="mx-6 mt-5 mb-2 rounded-2xl border border-rose-200 bg-rose-50/70 p-4 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2 text-rose-900 font-bold text-sm">
+                      <span>مصروفات مرحّلة تم حذفها من وصل ({deletedPostedExpenses.length})</span>
+                    </div>
+                    <span className="text-xs text-rose-700">
+                      يمكنك حذف القيد المرتبط من دفترة أو إبقاء القيد وإغلاق التنبيه
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {deletedPostedExpenses.map((delItem) => {
+                      const isNumericJournal = /^\d+$/.test(
+                        String(delItem.daftraJournalId || '').trim()
+                      );
+                      return (
+                        <div
+                          key={delItem.id}
+                          className="bg-white border border-rose-200 rounded-xl px-4 py-3 flex items-center justify-between flex-wrap gap-3 text-sm"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="font-bold text-gray-900 flex items-center gap-2 flex-wrap">
+                              <span>#{delItem.originalExpenseId}</span>
+                              <span>• {delItem.expenseType}</span>
+                              <span className="font-mono text-rose-700">
+                                {Number(delItem.amount || 0).toFixed(2)} ر.س
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full text-xs font-mono font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                                قيد دفترة #{delItem.daftraJournalId}
+                              </span>
+                            </div>
+                            <div className="text-xs text-gray-500">
+                              حُذف بواسطة: <strong className="text-gray-700">{delItem.deletedBy}</strong>
+                              {delItem.contractNumber ? ` • عقد #${delItem.contractNumber}` : ''}
+                              {delItem.description ? ` • ${delItem.description}` : ''}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {isNumericJournal && (
+                              <button
+                                type="button"
+                                disabled={resolvingDeletedId === delItem.id}
+                                onClick={() =>
+                                  void handleResolveDeletedExpense(delItem.id, 'delete_from_daftra')
+                                }
+                                className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 transition cursor-pointer"
+                              >
+                                {resolvingDeletedId === delItem.id
+                                  ? 'جاري التنفيذ...'
+                                  : `حذف القيد (#${delItem.daftraJournalId}) من دفترة`}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={resolvingDeletedId === delItem.id}
+                              onClick={() => void handleResolveDeletedExpense(delItem.id, 'keep')}
+                              className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-white border border-gray-300 text-gray-700 hover:bg-gray-100 disabled:opacity-50 transition cursor-pointer"
+                            >
+                              إبقاء القيد / إغلاق التنبيه
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {subTab === 'feeds' ? (
+                loadingExpenses ? (
+                  <div className="p-12 text-center text-gray-500 flex flex-col items-center justify-center gap-3">
+                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-teal-700"></div>
+                    <span className="text-sm font-medium">جاري تحميل حركات تغذية العهدة...</span>
+                  </div>
+                ) : filteredFeeds.length === 0 ? (
+                  <div className="p-16 text-center text-gray-500 flex flex-col items-center gap-3">
+                    <p className="font-bold text-gray-700 text-base">
+                      {activeTab === 'pending'
+                        ? 'لا توجد حركات تغذية عهدة بانتظار الترحيل'
+                        : 'لا توجد قيود تغذية عهدة مرحلة حتى الآن'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-right border-collapse">
+                      <thead>
+                        <tr className="bg-gray-50/80 text-gray-700 text-xs font-bold uppercase tracking-wider border-b border-gray-200">
+                          <th className="p-4 w-24">رقم الحركة</th>
+                          <th className="p-4">حساب الدائن (المصدر)</th>
+                          {activeTab === 'posted' && (
+                            <th className="p-4 text-center">رقم القيد بدفترة</th>
+                          )}
+                          <th className="p-4 text-center">التاريخ</th>
+                          <th className="p-4">البطاقة المحول إليها</th>
+                          <th className="p-4">الموظف</th>
+                          <th className="p-4 text-center">المبلغ</th>
+                          <th className="p-4 text-center">الحالة / الإجراءات</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100 text-sm">
+                        {paginatedFeeds.map((f) => (
+                          <tr key={f.id} className="hover:bg-teal-50/30 transition duration-150">
+                            <td className="p-4 font-mono font-bold text-gray-900">
+                              <span className="px-2 py-1 bg-gray-100 rounded-lg text-xs">#{f.id}</span>
+                            </td>
+                            <td className="p-4">
+                              <div className="font-bold text-gray-900">{f.mainAccount || '—'}</div>
+                              {f.description && (
+                                <div className="text-xs text-gray-500 mt-0.5 truncate max-w-xs">
+                                  {f.description}
+                                </div>
+                              )}
+                            </td>
+                            {activeTab === 'posted' && (
+                              <td className="p-4 text-center">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-mono font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  #{f.daftraJournalId || 'مرحل'}
+                                </span>
+                              </td>
+                            )}
+                            <td className="p-4 text-center font-mono text-gray-700">{f.date}</td>
+                            <td className="p-4 text-gray-800">{f.expenseCard || '—'}</td>
+                            <td className="p-4 text-gray-700">{f.employeeName || '—'}</td>
+                            <td className="p-4 text-center font-mono font-bold text-emerald-700">
+                              {Number(f.amount || 0).toFixed(2)} ر.س
+                            </td>
+                            <td className="p-4 text-center">
+                              {!f.isJournalPosted ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openFeedModal(f)}
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#1A4D4F] text-white hover:bg-[#164044] transition shadow-2xs cursor-pointer"
+                                >
+                                  <span>مراجعة القيد للترحيل</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => openFeedModal(f)}
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition cursor-pointer"
+                                >
+                                  <span>معاينة القيد المرحل</span>
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              ) : subTab === 'expenses' ? (
+                loadingExpenses ? (
+                  <div className="p-12 text-center text-gray-500 flex flex-col items-center justify-center gap-3">
+                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-teal-700"></div>
+                    <span className="text-sm font-medium">جاري تحميل مصروفات العهدة...</span>
+                  </div>
+                ) : filteredExpenses.length === 0 ? (
+                  <div className="p-16 text-center text-gray-500 flex flex-col items-center gap-3">
+                    <div className="w-16 h-16 rounded-full bg-gray-100 flex items-center justify-center text-gray-400">
+                      <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                      </svg>
+                    </div>
+                    <p className="font-bold text-gray-700 text-base">
+                      {activeTab === 'pending' ? 'لا توجد مصروفات عهدة بانتظار الترحيل' : 'لا توجد قيود مصروفات مرحلة حتى الآن'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-right border-collapse">
+                      <thead>
+                        <tr className="bg-gray-50/80 text-gray-700 text-xs font-bold uppercase tracking-wider border-b border-gray-200">
+                          <th className="p-4 w-24">رقم المصروف</th>
+                          <th className="p-4">نوع المصروف</th>
+                          {activeTab === 'posted' && (
+                            <th className="p-4 text-center">رقم القيد بدفترة</th>
+                          )}
+                          <th className="p-4 text-center">رقم العقد</th>
+                          <th className="p-4 text-center">التاريخ</th>
+                          <th className="p-4">بطاقة المصروفات</th>
+                          <th className="p-4">الموظف</th>
+                          <th className="p-4 text-center">المبلغ</th>
+                          <th className="p-4 text-center">المرفق</th>
+                          <th className="p-4 text-center">الحالة / الإجراءات</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100 text-sm">
+                        {paginatedExpenses.map((exp) => (
+                          <tr key={exp.id} className="hover:bg-teal-50/30 transition duration-150">
+                            <td className="p-4 font-mono font-bold text-gray-900">
+                              <span className="px-2 py-1 bg-gray-100 rounded-lg text-xs">
+                                #{exp.id}
+                              </span>
+                            </td>
+                            <td className="p-4">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-bold text-gray-900">{exp.expenseType}</span>
+                                {exp.previousDaftraJournalId && !exp.isJournalPosted && (
+                                  <span
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300"
+                                    title={`تم تعديل هذا المصروف بعد ترحيله مسبقاً برقم قيد #${exp.previousDaftraJournalId}`}
+                                  >
+                                    قيد معدّل (سابقاً #{exp.previousDaftraJournalId})
+                                  </span>
+                                )}
+                              </div>
+                              {exp.mainAccount && (
+                                <div className="text-[11px] text-gray-500 mt-0.5 flex items-center gap-1">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-teal-500 inline-block"></span>
+                                  <span>{exp.mainAccount}</span>
+                                </div>
+                              )}
+                            </td>
+                            {activeTab === 'posted' && (
+                              <td className="p-4 text-center">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-mono font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  <svg className="w-3 h-3 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                                  </svg>
+                                  #{exp.daftraJournalId || 'مرحل'}
+                                </span>
+                              </td>
+                            )}
+                            <td className="p-4 text-center font-mono font-bold text-gray-900">
+                              {exp.contractNumber ? (
+                                <span className="px-2 py-1 bg-gray-100 rounded-lg text-xs">
+                                  #{exp.contractNumber}
+                                </span>
+                              ) : (
+                                <span className="text-gray-300">-</span>
+                              )}
+                            </td>
+                            <td className="p-4 text-center text-xs font-mono font-bold text-gray-700" dir="ltr">
+                              {exp.date}
+                            </td>
+                            <td className="p-4 text-xs font-medium text-gray-700">{exp.expenseCard || '—'}</td>
+                            <td className="p-4 text-xs text-gray-600">{exp.employeeName || '—'}</td>
+                            <td className="p-4 text-center font-mono font-extrabold text-gray-900 whitespace-nowrap">
+                              <span>{Number(exp.amount || 0).toLocaleString()} <span className="text-[11px] text-gray-400 font-sans font-normal">ر.س</span></span>
+                            </td>
+                            <td className="p-4 text-center">
+                              {exp.attachment && exp.attachment !== 'عرض' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPreviewFileUrl(exp.attachment);
+                                    setPreviewFileName(`مرفق مصروف عهدة #${exp.id}`);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 transition shadow-2xs active:scale-95"
+                                >
+                                  <svg className="w-3.5 h-3.5 text-teal-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                                  </svg>
+                                  <span>معاينة المرفق</span>
+                                </button>
+                              ) : (
+                                <span className="text-gray-400 text-xs font-medium">لا يوجد ملف</span>
+                              )}
+                            </td>
+                            <td className="p-4 text-center">
+                              {exp.isJournalPosted ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openExpenseReviewModal(exp)}
+                                  className="inline-flex items-center justify-center gap-1.5 w-full max-w-[170px] mx-auto px-3.5 py-2 text-xs font-bold rounded-xl text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition shadow-2xs active:scale-95"
+                                >
+                                  <svg className="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                  </svg>
+                                  <span>معاينة القيد المرحل</span>
+                                </button>
+                              ) : (
+                                <div className="flex flex-col items-center justify-center gap-1.5 w-full max-w-[170px] mx-auto">
+                                  <button
+                                    type="button"
+                                    onClick={() => openExpenseReviewModal(exp)}
+                                    className="inline-flex items-center justify-center gap-1.5 w-full px-3.5 py-2 text-xs font-bold rounded-xl text-white bg-[#1A4D4F] hover:bg-[#164044] transition shadow-sm active:scale-95"
+                                  >
+                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+                                    </svg>
+                                    <span>مراجعة القيد للترحيل</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openManualExpenseModal(exp)}
+                                    title="نقل إلى قائمة المرحلات بدون إرسال لدفترة (في حال تم ترحيله مسبقاً يدوياً)"
+                                    className="inline-flex items-center justify-center gap-1.5 w-full px-3.5 py-2 text-xs font-bold rounded-xl text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition shadow-2xs active:scale-95"
+                                  >
+                                    <svg className="w-3.5 h-3.5 text-emerald-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                                    </svg>
+                                    <span>تم ترحيله مسبقاً</span>
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              ) : (
+              <>
               {/* Orders Table */}
               {loadingOrders ? (
                 <div className="p-12 text-center text-gray-500 flex flex-col items-center justify-center gap-3">
@@ -1581,21 +2402,32 @@ export default function AccountingReviewPage() {
                   </table>
                 </div>
               )}
+              </>
+              )}
 
               {/* Comprehensive Pagination & Footer Toolbar */}
-              {!loadingOrders && filteredOrders.length > 0 && (
+              {((subTab === 'contracts' && !loadingOrders && filteredOrders.length > 0) ||
+                (subTab === 'expenses' && !loadingExpenses && filteredExpenses.length > 0)) && (
                 <div className="flex flex-col md:flex-row items-center justify-between gap-3 p-3.5 bg-gray-50/70 border-t border-gray-200 text-xs text-gray-700 select-none">
                   {/* Record count info & Page size selector */}
                   <div className="flex items-center gap-3 flex-wrap">
                     {totalCount === 0 ? (
-                      <span className="text-gray-500 font-medium">لا توجد عقود مسجلة</span>
+                      <span className="text-gray-500 font-medium">لا توجد سجلات</span>
                     ) : totalPages <= 1 ? (
                       <span className="text-gray-700 font-medium">
                         إجمالي النتائج:{' '}
                         <span className="font-bold text-[#1A4D4F] font-mono text-sm" dir="ltr">
                           {totalCount}
                         </span>{' '}
-                        {totalCount === 1 ? 'عقد' : totalCount === 2 ? 'عقدان' : totalCount <= 10 ? 'عقود' : 'عقد'}
+                        {subTab === 'contracts'
+                          ? totalCount === 1
+                            ? 'عقد'
+                            : totalCount === 2
+                            ? 'عقدان'
+                            : totalCount <= 10
+                            ? 'عقود'
+                            : 'عقد'
+                          : 'مصروف'}
                       </span>
                     ) : (
                       <span className="text-gray-700 font-medium">
@@ -1611,7 +2443,7 @@ export default function AccountingReviewPage() {
                         <span className="font-bold text-[#1A4D4F] font-mono text-sm" dir="ltr">
                           {totalCount}
                         </span>{' '}
-                        عقد
+                        {subTab === 'contracts' ? 'عقد' : 'مصروف'}
                       </span>
                     )}
 
@@ -2565,6 +3397,418 @@ export default function AccountingReviewPage() {
             </div>
           </div>
         )}
+        {/* Expense Review & Post Modal (Exact Twin of Contract Review Modal) */}
+        {isExpenseModalOpen && selectedExpense && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-sm overflow-y-auto" dir="rtl">
+            <div className="rounded-3xl bg-white shadow-2xl border border-gray-100 max-w-6xl w-[96vw] my-auto overflow-hidden flex flex-col transition-all">
+
+              {/* Modal Header */}
+              <div className="px-6 py-5 bg-gradient-to-r from-gray-50 via-teal-50/20 to-white border-b border-gray-200 flex items-center justify-between flex-wrap gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#1A4D4F] text-white flex items-center justify-center shadow-sm">
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
+                    </svg>
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-xl font-bold text-gray-900">
+                        مراجعة وترحيل قيد مصروف عهدة #{selectedExpense.id}
+                      </h2>
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-teal-100 text-teal-800 border border-teal-200">
+                        دفترة ERP
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 text-xs text-gray-500 mt-1 flex-wrap">
+                      <span>نوع المصروف: <strong className="text-gray-800">{selectedExpense.expenseType || '-'}</strong></span>
+                      {selectedExpense.expenseCard && (
+                        <span>• البطاقة: <strong className="text-gray-800">{selectedExpense.expenseCard}</strong></span>
+                      )}
+                      {selectedExpense.contractNumber && (
+                        <span>• رقم العقد: <strong className="text-gray-800 font-mono">{selectedExpense.contractNumber}</strong></span>
+                      )}
+                      {selectedExpense.employeeName && selectedExpense.employeeName !== 'غير محدد' && (
+                        <span>• الموظف: <strong className="text-gray-800">{selectedExpense.employeeName}</strong></span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {selectedExpense.attachment && selectedExpense.attachment !== 'عرض' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreviewFileUrl(selectedExpense.attachment);
+                        setPreviewFileName(`مرفق مصروف عهدة #${selectedExpense.id}`);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 transition shadow-2xs active:scale-95"
+                    >
+                      <svg className="w-4 h-4 text-teal-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                      </svg>
+                      <span>معاينة المرفق</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsExpenseModalOpen(false)}
+                    className="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-xl transition"
+                    title="إغلاق"
+                  >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              {/* Modal Body */}
+              <div className="p-6 overflow-y-auto max-h-[calc(85vh-140px)] flex flex-col gap-5">
+                {selectedExpense.isJournalPosted && (
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-center gap-3 text-emerald-900 font-bold text-sm">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                      </svg>
+                    </div>
+                    <div>
+                      <p className="text-emerald-800 text-base">تم ترحيل هذا القيد مسبقاً إلى دفترة ERP بنجاح</p>
+                      <p className="text-xs text-emerald-600 font-normal mt-0.5">
+                        رقم القيد بدفترة: <strong className="font-mono text-emerald-900">#{selectedExpense.daftraJournalId || '-'}</strong>
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Top Section: Date, Currency & Description */}
+                <div className="bg-gray-50/80 rounded-2xl p-4 sm:p-5 border border-gray-200 grid grid-cols-1 lg:grid-cols-12 gap-4">
+                  <div className="lg:col-span-5 flex flex-col gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 mb-1.5">تاريخ القيد</label>
+                      <div
+                        dir="ltr"
+                        className="relative w-full px-3.5 py-2.5 border border-gray-300 rounded-xl bg-white text-sm text-gray-800 font-mono font-medium flex items-center justify-between cursor-pointer hover:border-teal-600 transition shadow-2xs"
+                      >
+                        <span>
+                          {expenseJournalData.date
+                            ? (() => {
+                                const parts = expenseJournalData.date.split('-');
+                                return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : expenseJournalData.date;
+                              })()
+                            : 'DD/MM/YYYY'}
+                        </span>
+                        <svg className="w-4 h-4 text-gray-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                        </svg>
+                        <input
+                          type="date"
+                          lang="en"
+                          value={expenseJournalData.date}
+                          onClick={(e) => {
+                            try {
+                              (e.currentTarget as any).showPicker?.();
+                            } catch {}
+                          }}
+                          onChange={(e) => setExpenseJournalData({ ...expenseJournalData, date: e.target.value })}
+                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 mb-1.5">عملة القيد</label>
+                      <div className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl bg-gray-100/70 text-sm font-semibold text-gray-700 flex items-center justify-between">
+                        <span>ريال سعودي (SAR)</span>
+                        <span className="text-xs px-2 py-0.5 rounded bg-white border border-gray-200 font-mono text-gray-500">SAR</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="lg:col-span-7 flex flex-col">
+                    <label className="block text-xs font-bold text-gray-700 mb-1.5">الوصف العام للقيد</label>
+                    <textarea
+                      rows={3}
+                      value={expenseJournalData.notes}
+                      onChange={(e) => setExpenseJournalData({ ...expenseJournalData, notes: e.target.value })}
+                      placeholder="أدخل وصف أو ملاحظات القيد المحاسبي..."
+                      className="w-full flex-1 p-3 border border-gray-300 rounded-xl bg-white text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-transparent transition shadow-2xs resize-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Journal Table */}
+                <div className="rounded-2xl border border-gray-200 overflow-hidden shadow-2xs bg-white">
+                  <div className="overflow-x-visible">
+                    <table className="w-full text-right border-collapse">
+                      <thead>
+                        <tr className="bg-gray-50/90 text-gray-700 text-xs font-bold uppercase tracking-wider border-b border-gray-200">
+                          <th className="p-3.5 w-[28%]">اسم الحساب <span className="text-red-500">*</span></th>
+                          <th className="p-3.5 w-[24%]">الوصف والبيان</th>
+                          <th className="p-3.5 w-[28%]">مركز التكلفة</th>
+                          <th className="p-3.5 w-[10%] text-center font-bold text-gray-800">مدين <span className="text-red-500">*</span></th>
+                          <th className="p-3.5 w-[10%] text-center font-bold text-gray-800">دائن <span className="text-red-500">*</span></th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {expenseJournalData.lines.map((line: any, idx: number) => (
+                          <tr key={idx} className="hover:bg-teal-50/10 transition-colors">
+                            <td className="p-2.5">
+                              <Select
+                                isRtl
+                                isSearchable
+                                placeholder={idx === 0 ? 'اختر حساب المصروف...' : 'اختر حساب العهدة / البطاقة...'}
+                                options={accountOptions}
+                                value={accountOptions.find((opt: any) => String(opt.value) === String(line.account_id)) || null}
+                                onChange={(selected: any) =>
+                                  handleExpenseLineChange(idx, 'account_id', selected ? String(selected.value) : '')
+                                }
+                                menuPortalTarget={typeof window !== 'undefined' ? document.body : undefined}
+                                menuPosition="fixed"
+                                styles={{
+                                  menuPortal: (base: any) => ({ ...base, zIndex: 99999 }),
+                                  control: (base: any, state: any) => ({
+                                    ...base,
+                                    minHeight: '38px',
+                                    borderRadius: '10px',
+                                    borderColor: state.isFocused ? '#1A4D4F' : '#d1d5db',
+                                    boxShadow: 'none',
+                                    fontSize: '12px',
+                                    backgroundColor: '#fff',
+                                  }),
+                                  menu: (base: any) => ({ ...base, fontSize: '12px', zIndex: 99999 }),
+                                }}
+                              />
+                            </td>
+
+                            <td className="p-2.5">
+                              <input
+                                type="text"
+                                value={line.notes}
+                                onChange={(e) => handleExpenseLineChange(idx, 'notes', e.target.value)}
+                                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white focus:outline-none focus:ring-1 focus:ring-teal-600 focus:border-teal-600 transition"
+                              />
+                            </td>
+
+                            <td className="p-2.5">
+                              <Select
+                                isRtl
+                                isSearchable
+                                isClearable
+                                placeholder="بدون مركز تكلفة"
+                                options={costCenterOptions}
+                                value={costCenterOptions.find((opt: any) => String(opt.value) === String(line.cost_center_id)) || null}
+                                onChange={(selected: any) =>
+                                  handleExpenseLineChange(idx, 'cost_center_id', selected ? String(selected.value) : '')
+                                }
+                                menuPortalTarget={typeof window !== 'undefined' ? document.body : undefined}
+                                menuPosition="fixed"
+                                styles={{
+                                  menuPortal: (base: any) => ({ ...base, zIndex: 99999 }),
+                                  control: (base: any, state: any) => ({
+                                    ...base,
+                                    minHeight: '38px',
+                                    borderRadius: '10px',
+                                    borderColor: state.isFocused ? '#1A4D4F' : '#d1d5db',
+                                    boxShadow: 'none',
+                                    fontSize: '12px',
+                                    backgroundColor: '#fff',
+                                  }),
+                                  menu: (base: any) => ({ ...base, fontSize: '12px', zIndex: 99999 }),
+                                }}
+                              />
+                            </td>
+
+                            <td className="p-3 border-l border-gray-100 text-center">
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                dir="ltr"
+                                value={line.debit !== undefined && line.debit !== null ? String(line.debit) : ''}
+                                onChange={(e) => {
+                                  const val = cleanAmountInput(e.target.value);
+                                  handleExpenseLineChange(idx, 'debit', val);
+                                }}
+                                className="w-full px-2 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-center font-mono font-bold text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-600 focus:border-teal-600 transition"
+                                placeholder="0.00"
+                              />
+                            </td>
+
+                            <td className="p-3 text-center">
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                dir="ltr"
+                                value={line.credit !== undefined && line.credit !== null ? String(line.credit) : ''}
+                                onChange={(e) => {
+                                  const val = cleanAmountInput(e.target.value);
+                                  handleExpenseLineChange(idx, 'credit', val);
+                                }}
+                                className="w-full px-2 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-center font-mono font-bold text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-600 focus:border-teal-600 transition"
+                                placeholder="0.00"
+                              />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+
+                      {(() => {
+                        const totalDebit = expenseJournalData.lines.reduce((s, l) => s + (Number(l.debit) || 0), 0);
+                        const totalCredit = expenseJournalData.lines.reduce((s, l) => s + (Number(l.credit) || 0), 0);
+                        const isBalanced = Math.abs(totalDebit - totalCredit) <= 0.01 && totalDebit > 0;
+                        return (
+                          <tfoot>
+                            <tr className="bg-gray-50/95 border-t-2 border-gray-200 font-bold text-gray-800 text-sm">
+                              <td colSpan={3} className="p-3.5 text-right">
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <span className="text-gray-700 font-extrabold">إجمالي القيد المحاسبي:</span>
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    {!selectedExpense.isJournalPosted &&
+                                      selectedExpense.previousDaftraJournalId &&
+                                      /^\d+$/.test(String(selectedExpense.previousDaftraJournalId).trim()) && (
+                                        <label
+                                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border cursor-pointer transition select-none ${
+                                            deletePreviousDaftraJournal
+                                              ? 'bg-rose-50 border-rose-300 text-rose-900'
+                                              : 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                                          }`}
+                                          title="عند التفعيل سيتم حذف القيد القديم من دفترة أولاً ثم ترحيل القيد المعدل"
+                                        >
+                                          <input
+                                            type="checkbox"
+                                            checked={deletePreviousDaftraJournal}
+                                            onChange={(e) => setDeletePreviousDaftraJournal(e.target.checked)}
+                                            className="w-3.5 h-3.5 rounded border-amber-400 text-rose-600 focus:ring-rose-500"
+                                          />
+                                          <span>
+                                            حذف القيد القديم (#{selectedExpense.previousDaftraJournalId}) وإعادة الترحيل
+                                          </span>
+                                        </label>
+                                      )}
+                                    {!selectedExpense.isJournalPosted && !selectedExpense.isFeed && (
+                                      <label
+                                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border cursor-pointer transition select-none ${
+                                          includeExpenseVat
+                                            ? 'bg-amber-50 border-amber-300 text-amber-900'
+                                            : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-100'
+                                        }`}
+                                      >
+                                        <input
+                                          type="checkbox"
+                                          checked={includeExpenseVat}
+                                          onChange={(e) => handleToggleExpenseVat(e.target.checked)}
+                                          className="w-3.5 h-3.5 rounded border-gray-300 text-[#1A4D4F] focus:ring-[#1A4D4F]"
+                                        />
+                                        <span>إضافة ضريبة 15%</span>
+                                      </label>
+                                    )}
+                                    <span
+                                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold shadow-2xs"
+                                      style={
+                                        isBalanced
+                                          ? { backgroundColor: '#ECFDF5', color: '#047857', border: '1.5px solid #A7F3D0' }
+                                          : { backgroundColor: '#FEF2F2', color: '#B91C1C', border: '1.5px solid #FCA5A5' }
+                                      }
+                                    >
+                                      {isBalanced ? (
+                                        <>
+                                          <svg className="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                                          </svg>
+                                          <span>القيد متزن (0.00 ر.س)</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <svg className="w-4 h-4 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                                          </svg>
+                                          <span>يوجد فرق: {Math.abs(totalDebit - totalCredit).toFixed(2)} ر.س</span>
+                                        </>
+                                      )}
+                                    </span>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="p-3.5 text-center font-mono text-base font-extrabold text-gray-900 border-l border-gray-200">
+                                {totalDebit.toFixed(2)}
+                              </td>
+                              <td className="p-3.5 text-center font-mono text-base font-extrabold text-gray-900">
+                                {totalCredit.toFixed(2)}
+                              </td>
+                            </tr>
+                          </tfoot>
+                        );
+                      })()}
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              {/* Modal Footer Action Bar */}
+              <div className="px-6 py-4 bg-gray-50 border-t border-gray-200 flex items-center justify-between flex-wrap gap-3">
+                <div className="text-xs text-gray-500 font-medium">
+                  يتم ترحيل القيد كقيد يومية معتمد ومربوط بمراكز التكلفة في دفترة.
+                </div>
+
+                <div className="flex items-center gap-3">
+                  {!selectedExpense.isJournalPosted && (
+                    <button
+                      type="button"
+                      onClick={() => openManualExpenseModal(selectedExpense)}
+                      className="px-3.5 py-2.5 border border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs active:scale-95"
+                    >
+                      <svg className="w-4 h-4 text-emerald-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                      </svg>
+                      <span>تم ترحيله مسبقاً (يدوياً)</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsExpenseModalOpen(false)}
+                    className="px-5 py-2.5 border border-gray-300 rounded-xl text-sm font-semibold text-gray-700 bg-white hover:bg-gray-100 transition cursor-pointer"
+                  >
+                    إلغاء
+                  </button>
+
+                  {selectedExpense.isJournalPosted ? (
+                    <div
+                      style={{ backgroundColor: '#047857', color: '#ffffff', borderColor: '#065f46' }}
+                      className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold shadow-md select-none border"
+                    >
+                      <svg style={{ color: '#a7f3d0' }} className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                      </svg>
+                      <span style={{ color: '#ffffff' }} className="font-bold">تم ترحيل هذا القيد مسبقاً لدفترة</span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={submittingExpenseJournal}
+                      onClick={handlePostExpenseJournal}
+                      className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold shadow-md transition-all active:scale-95 bg-[#1A4D4F] hover:bg-[#164044] text-white hover:shadow-lg disabled:opacity-75 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      {submittingExpenseJournal ? (
+                        <>
+                          <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                          <span>جاري ترحيل القيد لدفترة...</span>
+                        </>
+                      ) : (
+                        <>
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                          </svg>
+                          <span>اعتماد وترحيل إلى دفترة</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
       </Layout>
     </div>
   );

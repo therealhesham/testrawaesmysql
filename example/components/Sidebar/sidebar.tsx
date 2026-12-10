@@ -11,7 +11,7 @@ import {
   HomeIcon,
   LogoutIcon,
 } from "../../../components/icons";
-import { FaCog, FaChevronDown, FaHotel, FaFirstOrderAlt, FaPersonBooth, FaEnvelope, FaDailymotion, FaBuilding, FaEnvelopeOpen, FaExclamationTriangle, FaPlane, FaEye, FaGlobe, FaUserTie, FaFemale } from "react-icons/fa";
+import { FaCog, FaChevronDown, FaHotel, FaFirstOrderAlt, FaPersonBooth, FaEnvelope, FaDailymotion, FaBuilding, FaEnvelopeOpen, FaExclamationTriangle, FaPlane, FaEye, FaGlobe, FaUserTie, FaFemale, FaExchangeAlt } from "react-icons/fa";
 import { jwtDecode } from "jwt-decode";
 import { useSidebar } from "utils/sidebarcontext";
 import { AlertOutlined, BellFilled, BellOutlined, DollarCircleFilled, FileWordOutlined, MessageOutlined, NotificationFilled, NotificationOutlined } from "@ant-design/icons";
@@ -129,7 +129,7 @@ const menuItems: MenuItem[] = [
     subItems: [
       { id: 91, label: "كشف حساب المكاتب الخارجية", link: "/admin/foreign_offices_financial" },
       { id: 92, label: "كشف حساب العملاء", link: "/admin/client-accounts" },
-      { id: 93, label: "كشف حساب الموظفين", link: "/admin/employee_cash" },
+      { id: 93, label: "كشف حساب عهدة المصروفات", link: "/admin/employee_cash" },
       { id: 94, label: "التقرير المالي لمساند", link: "/admin/musanad_finacial" },
       { id: 94, label: "التسوية المالية", link: "/admin/settlement" },
       { id: 2145, label: "الاقرارات الضريبية", link: "/admin/taxation" },
@@ -170,6 +170,12 @@ const menuItems: MenuItem[] = [
     icon: FaEye,
     link: "/admin/control-center",
   },
+  {
+    id: 16,
+    label: "الطلبات الداخلية",
+    icon: FaExchangeAlt,
+    link: "/admin/internal-requests",
+  },
   { id: 6, label: "الاشعارات", icon: Bell, link: "/admin/notifications" },
   {
     id: 10,
@@ -197,6 +203,7 @@ const Sidebar = (props: any) => {
   const [showSplash, setShowSplash] = useState(true);
   const [canResolveComplaints, setCanResolveComplaints] = useState(false);
   const [canViewControlCenter, setCanViewControlCenter] = useState(false);
+  const [canViewInternalRequests, setCanViewInternalRequests] = useState(false);
   const [canViewAccountingReview, setCanViewAccountingReview] = useState(false);
   const [canViewTransferSponsorship, setCanViewTransferSponsorship] = useState(true);
   const [hoveredMenu, setHoveredMenu] = useState<{ id: number, top: number, label: string, subItems: any[] } | null>(null);
@@ -306,6 +313,7 @@ const Sidebar = (props: any) => {
           setCanResolveComplaints(canResolve);
           const canViewCC = isOwner || !!permissions?.["مركز الرقابة"]?.["عرض"];
           setCanViewControlCenter(canViewCC);
+          setCanViewInternalRequests(permissions?.["الطلبات الداخلية"]?.["عرض"] === true);
           const canViewAccReview = isOwner || !!permissions?.["إدارة المحاسبة"]?.["عرض صفحة المراجعة"] || !!permissions?.["إدارة المحاسبة"]?.["عرض صفحة المراجعة "];
           setCanViewAccountingReview(canViewAccReview);
           const canViewTransfers = isOwner || !!permissions?.["معاملات نقل الكفالة"]?.["عرض"];
@@ -391,7 +399,7 @@ const Sidebar = (props: any) => {
       </div>
 
       {/* Menu Items */}
-      <nav className="flex flex-col mt-8 flex-grow overflow-y-auto pb-28">
+      <nav className="flex flex-col mt-6 flex-grow overflow-y-auto pb-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {menuItems
           .filter((menu): menu is MenuItem => {
             // إخفاء خيار الشكاوى إذا لم يكن لدى المستخدم صلاحية حل الشكاوى
@@ -399,6 +407,9 @@ const Sidebar = (props: any) => {
               return false;
             }
             if (menu.id === 15 && !canViewControlCenter) {
+              return false;
+            }
+            if (menu.id === 16 && !canViewInternalRequests) {
               return false;
             }
             return true;
@@ -442,7 +453,7 @@ const Sidebar = (props: any) => {
                 {menu.link ? (
                   <Link href={menu.link}>
                     <a className={`flex ${Style["tajawal-medium"]} items-center w-full h-full`}>
-                      <Icon className="w-7 h-7 group-hover:scale-110 transition-transform duration-200" />
+                      <Icon className="w-7 h-7 shrink-0 group-hover:scale-110 transition-transform duration-200" />
                       {!toggleCollapse && (
                         <div className="flex items-center justify-between flex-1">
                           <span className={`text-md font-medium mr-4 ml-3 ${Style["tajawal-medium"]}`}>

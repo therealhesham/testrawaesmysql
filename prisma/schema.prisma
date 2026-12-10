@@ -1075,11 +1075,19 @@ model EmployeeCash {
   id                Int       @id @default(autoincrement())
   employeeId        Int?      // ربط بالموظف (اختياري للسجلات المؤقتة)
   employee          Employee? @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  client            String?   @db.VarChar(255) // اسم الموظف/المستخدم المسجّل للحركة
   cashNumber        String?   @db.VarChar(100) // رقم العهدة
   receivedAmount    Decimal   @default(0) // المبلغ المستلم
   expenseAmount     Decimal   @default(0) // المصروف
   remainingBalance  Decimal   @default(0) // الرصيد المتبقي
-  description       String?   @db.VarChar(500) // البيان
+  mainAccount       String?   @db.VarChar(255) // الحساب الرئيسي
+  expenseType       String?   @db.VarChar(255) // نوع المصروف
+  contractNumber    String?   @db.VarChar(100) // رقم العقد
+  expenseCard       String?   @db.VarChar(255) // بطاقة المصروفات
+  daftraAccountId   String?   @db.VarChar(100) // معرف الحساب في دفترة
+  daftraCostCenterId String?  @db.VarChar(100) // معرف مركز التكلفة في دفترة
+  daftraJournalId   String?   @db.VarChar(100) // معرف القيد في دفترة
+  description       String?   @db.Text // البيان
   attachment        String?   @db.VarChar(255) // المرفق
   transactionDate   DateTime  @default(now()) // تاريخ المعاملة
   isTemporary       Boolean   @default(false) // سجل مؤقت (يُحذف تلقائياً إذا لم يكتمل)
@@ -1110,20 +1118,87 @@ model Employee {
 
 model EmployeeCashDetail {
   id                Int       @id @default(autoincrement())
-  employeeId        Int       // ربط بالموظف
-  employee          Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employeeId        Int?      // ربط بالموظف
+  employee          Employee? @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   date              DateTime  @default(now())
   month             String?   @db.VarChar(50) // الشهر
   mainAccount       String?   @db.VarChar(255) // الحساب الرئيسي
   subAccount        String?   @db.VarChar(255) // الحساب الفرعي
+  expenseType       String?   @db.VarChar(255) // نوع المصروف
+  contractNumber    String?   @db.VarChar(100) // رقم العقد
+  expenseCard       String?   @db.VarChar(255) // بطاقة المصروفات
+  daftraAccountId   String?   @db.VarChar(100) // معرف الحساب في دفترة
+  daftraCostCenterId String?  @db.VarChar(100) // معرف مركز التكلفة في دفترة
+  daftraJournalId   String?   @db.VarChar(100) // معرف القيد في دفترة
+  previousDaftraJournalId String? @db.VarChar(100) // معرف القيد السابق في دفترة عند تعديل مصروف مرحل
   client            String?   @db.VarChar(255) // العميل
   debit             Decimal   @default(0) // مدين
   credit            Decimal   @default(0) // دائن
   balance           Decimal   @default(0) // الرصيد
-  description       String?   @db.VarChar(500) // البيان
+  description       String?   @db.Text // البيان
   attachment        String?   @db.VarChar(255) // المرفق
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
+}
+
+model ExpenseCard {
+  id         Int      @id @default(autoincrement())
+  name       String   @unique @db.VarChar(255)
+  cardNumber String?  @db.VarChar(20)
+  isActive   Boolean  @default(true)
+  isDefault  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model SystemSetting {
+  key       String   @id @db.VarChar(100)
+  value     String?  @db.Text
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model InternalRequest {
+  id                      Int       @id @default(autoincrement())
+  requestNumber           String    @unique @db.VarChar(50)
+  requestType             String    @default("custody_feed") @db.VarChar(50)
+  source                  String    @default("manual") @db.VarChar(20)
+  status                  String    @default("جديد") @db.VarChar(50)
+  title                   String    @db.VarChar(255)
+  expenseCard             String?   @db.VarChar(255)
+  requestedAmount         Decimal   @default(0) @db.Decimal(12, 2)
+  fulfilledAmount         Decimal?  @db.Decimal(12, 2)
+  currentBalanceAtRequest Decimal?  @db.Decimal(12, 2)
+  minBalanceThreshold     Decimal?  @db.Decimal(12, 2)
+  notes                   String?   @db.Text
+  rejectionReason         String?   @db.Text
+  requestedBy             String?   @db.VarChar(255)
+  reviewedBy              String?   @db.VarChar(255)
+  employeeCashId          Int?
+  reviewedAt              DateTime?
+  fulfilledAt             DateTime?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @default(now()) @updatedAt
+
+  @@index([requestType, status])
+  @@index([employeeCashId])
+}
+
+model DeletedPostedExpense {
+  id                Int       @id @default(autoincrement())
+  originalExpenseId Int
+  daftraJournalId   String    @db.VarChar(100)
+  expenseType       String    @db.VarChar(255)
+  contractNumber    String?   @db.VarChar(100)
+  expenseCard       String?   @db.VarChar(255)
+  amount            Decimal   @default(0) @db.Decimal(12, 2)
+  description       String?   @db.Text
+  deletedBy         String?   @db.VarChar(255)
+  status            String    @default("pending") @db.VarChar(30)
+  resolvedBy        String?   @db.VarChar(255)
+  resolvedAt        DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@index([status])
 }
 
 // Musanad Financial Records Model
