@@ -320,8 +320,8 @@ notes_date        DateTime?
   orders         neworder[]
   arrivals       arrivallist[]
   reports        reports[]  // Added opposite relation field
-  NewSponsorTransfers transferSponsorShips? @relation("NewSponsor")
-  OldSponsorTransfers transferSponsorShips? @relation("OldSponsor")
+  NewSponsorTransfers transferSponsorShips[] @relation("NewSponsor")
+  OldSponsorTransfers transferSponsorShips[] @relation("OldSponsor")
   accountStatements ClientAccountStatement[]
   musanadFinancialRecords MusanadFinancialRecord[] // Added relation to financial records
   notes notes[]
