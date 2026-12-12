@@ -680,10 +680,10 @@ model transferSponsorShips{
   id                    Int       @id @default(autoincrement())
   HomeMaidId        Int @unique
 HomeMaid        homemaid @relation(references: [id],fields: [HomeMaidId])
-NewClientId        Int @unique
+NewClientId        Int
 NewClient        Client @relation("NewSponsor", references: [id],fields: [NewClientId])
 EntryDate DateTime?
-OldClientId        Int @unique
+OldClientId        Int
 OldClient        Client @relation("OldSponsor", references: [id],fields: [OldClientId])
 Cost              Decimal?  
 Paid              Decimal?
