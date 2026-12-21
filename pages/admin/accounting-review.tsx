@@ -24,6 +24,7 @@ export default function AccountingReviewPage() {
   const [activeTab, setActiveTab] = useState<'pending' | 'posted'>('pending');
   const [subTab, setSubTab] = useState<'contracts' | 'expenses' | 'feeds'>('contracts');
   const [feeds, setFeeds] = useState<any[]>([]);
+  const [installmentPayments, setInstallmentPayments] = useState<any[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
@@ -79,7 +80,24 @@ export default function AccountingReviewPage() {
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [submittingJournal, setSubmittingJournal] = useState(false);
+  const [submittingSecondJournal, setSubmittingSecondJournal] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState<any>(null);
+  const [orderGenderFilter, setOrderGenderFilter] = useState<'all' | 'female' | 'male'>('all');
+  const [showGenderFilterMenu, setShowGenderFilterMenu] = useState(false);
+  const [manualJournalStage, setManualJournalStage] = useState<'primary' | 'secondary' | 'third' | 'fourth'>('primary');
+  const [maleModalStep, setMaleModalStep] = useState<1 | 2>(1);
+  const [installmentModalStep, setInstallmentModalStep] = useState<1 | 2 | 3 | 4>(1);
+  const [submittingInstallmentStep, setSubmittingInstallmentStep] = useState(false);
+  const [installmentEntries, setInstallmentEntries] = useState<Array<{
+    stage: 'primary' | 'secondary' | 'third' | 'fourth';
+    step: 1 | 2 | 3 | 4;
+    title: string;
+    date: string;
+    notes: string;
+    attachmentUrls: string[];
+    attachmentLabels: string[];
+    lines: any[];
+  }>>([]);
   const [previewFileUrl, setPreviewFileUrl] = useState<string | null>(null);
   const [previewFileName, setPreviewFileName] = useState<string>('');
   
@@ -116,6 +134,13 @@ export default function AccountingReviewPage() {
     clientDebit: 0,
     revenueCredit: 0,
     taxCredit: 0,
+    lines: [] as any[]
+  });
+
+  const [secondJournalEntry, setSecondJournalEntry] = useState({
+    date: new Date().toISOString().split('T')[0],
+    notes: '',
+    currency: 'SAR ريال سعودي',
     lines: [] as any[]
   });
 
@@ -201,6 +226,7 @@ export default function AccountingReviewPage() {
 
           fetchOrders();
           fetchExpenses();
+          fetchInstallmentPayments();
           fetchDaftraData();
         } else {
           router.push('/admin/login');
@@ -233,6 +259,15 @@ export default function AccountingReviewPage() {
       console.error('Error fetching orders:', err);
     } finally {
       setLoadingOrders(false);
+    }
+  };
+
+  const fetchInstallmentPayments = async () => {
+    try {
+      const res = await axios.get('/api/admin/installment-payments-for-accounting');
+      setInstallmentPayments(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      console.error('Error fetching installment payments:', err);
     }
   };
 
@@ -308,7 +343,7 @@ export default function AccountingReviewPage() {
     }
   };
 
-  const findOfficeCostCenter = (officeName: string, centers: any[]) => {
+  const findOfficeCostCenter = (officeName: string, centers: any[], isMale = false) => {
     if (!officeName || !centers || centers.length === 0) return '';
     const lower = officeName.toLowerCase();
     let keyword = '';
@@ -335,28 +370,45 @@ export default function AccountingReviewPage() {
 
     if (keyword) {
       const normKeyword = normalizeArabic(keyword);
-      // Prioritize standard parent cost centers (parent_id is 0 or null, excludes 'رجالية' and 5+ digits)
-      const match = centers.find((cc: any) => {
-        const c = cc.CostCenter || cc;
-        const cName = normalizeArabic(c.name || '');
-        const parentId = c.cost_center_id || c.parent_id;
-        const isParent = !parentId || Number(parentId) === 0;
-        return isParent && cName.includes(normKeyword) && !cName.includes('رجالي') && !/\d{5,}/.test(c.name || '');
-      }) || centers.find((cc: any) => {
-        const c = cc.CostCenter || cc;
-        const cName = normalizeArabic(c.name || '');
-        const parentId = c.cost_center_id || c.parent_id;
-        const isParent = !parentId || Number(parentId) === 0;
-        return isParent && cName.includes(normKeyword) && !/\d{5,}/.test(c.name || '');
-      }) || centers.find((cc: any) => {
-        const c = cc.CostCenter || cc;
-        const cName = normalizeArabic(c.name || '');
-        return cName.includes(normKeyword) && !cName.includes('رجالي') && !/\d{5,}/.test(c.name || '');
-      }) || centers.find((cc: any) => {
-        const c = cc.CostCenter || cc;
-        const cName = normalizeArabic(c.name || '');
-        return cName.includes(normKeyword) && !/\d{5,}/.test(c.name || '');
-      });
+      const match = isMale
+        ? centers.find((cc: any) => {
+            const c = cc.CostCenter || cc;
+            const cName = normalizeArabic(c.name || '');
+            const parentId = c.cost_center_id || c.parent_id;
+            const isParent = !parentId || Number(parentId) === 0;
+            return isParent && cName.includes(normKeyword) && cName.includes('رجالي') && !/\d{5,}/.test(c.name || '');
+          }) || centers.find((cc: any) => {
+            const c = cc.CostCenter || cc;
+            const cName = normalizeArabic(c.name || '');
+            return cName.includes(normKeyword) && cName.includes('رجالي') && !/\d{5,}/.test(c.name || '');
+          }) || centers.find((cc: any) => {
+            const c = cc.CostCenter || cc;
+            const cName = normalizeArabic(c.name || '');
+            const parentId = c.cost_center_id || c.parent_id;
+            const isParent = !parentId || Number(parentId) === 0;
+            return isParent && cName.includes(normKeyword) && !/\d{5,}/.test(c.name || '');
+          })
+        : centers.find((cc: any) => {
+            const c = cc.CostCenter || cc;
+            const cName = normalizeArabic(c.name || '');
+            const parentId = c.cost_center_id || c.parent_id;
+            const isParent = !parentId || Number(parentId) === 0;
+            return isParent && cName.includes(normKeyword) && !cName.includes('رجالي') && !/\d{5,}/.test(c.name || '');
+          }) || centers.find((cc: any) => {
+            const c = cc.CostCenter || cc;
+            const cName = normalizeArabic(c.name || '');
+            const parentId = c.cost_center_id || c.parent_id;
+            const isParent = !parentId || Number(parentId) === 0;
+            return isParent && cName.includes(normKeyword) && !/\d{5,}/.test(c.name || '');
+          }) || centers.find((cc: any) => {
+            const c = cc.CostCenter || cc;
+            const cName = normalizeArabic(c.name || '');
+            return cName.includes(normKeyword) && !cName.includes('رجالي') && !/\d{5,}/.test(c.name || '');
+          }) || centers.find((cc: any) => {
+            const c = cc.CostCenter || cc;
+            const cName = normalizeArabic(c.name || '');
+            return cName.includes(normKeyword) && !/\d{5,}/.test(c.name || '');
+          });
       if (match) {
         const c = match.CostCenter || match;
         return c.id;
@@ -395,7 +447,7 @@ export default function AccountingReviewPage() {
     }
 
     const targetOffice = targetOrder.officeName || targetOrder.arrivals?.[0]?.office || targetOrder.office || '';
-    const autoParentId = findOfficeCostCenter(targetOffice, costCenters);
+    const autoParentId = findOfficeCostCenter(targetOffice, costCenters, Boolean(targetOrder?.isMaleOrder));
 
     setCcFormData({
       name: defaultName,
@@ -467,9 +519,10 @@ export default function AccountingReviewPage() {
     }
   };
 
-  const openManualModal = (order: any) => {
+  const openManualModal = (order: any, stage: 'primary' | 'secondary' | 'third' | 'fourth' = 'primary') => {
     setManualTargetExpense(null);
     setManualTargetOrder(order);
+    setManualJournalStage(stage);
     setManualJournalNumber('');
     setManualNotes('');
     setIsManualModalOpen(true);
@@ -672,6 +725,46 @@ export default function AccountingReviewPage() {
     setIsExpenseModalOpen(true);
   };
 
+  const openInstallmentPaymentModal = (payment: any) => {
+    setSelectedExpense({
+      ...payment,
+      isInstallmentPayment: true,
+      expenseType: `سداد الدفعة ${payment.installmentNumber}`,
+      attachment: payment.transferReceipt || '',
+    });
+    const amt = Number(payment.amount || 0);
+    const postingAccounts = accounts.filter((acc: any) => !acc.is_category && !acc.JournalAccount?.is_category);
+    const { riyadhBankId, promissoryNoteAccId } = findInstallmentAccounts(postingAccounts);
+    const matchedCostCenterId = findMatchingCostCenterId(payment.contractNumber || '', payment.ClientName || '');
+    const desc =
+      payment.notes ||
+      `سداد الدفعة ${payment.installmentNumber} لعقد #${payment.contractNumber || payment.orderId} - ${payment.ClientName || ''}`;
+
+    setIncludeExpenseVat(false);
+    setDeletePreviousDaftraJournal(false);
+    setExpenseJournalData({
+      date: payment.createdAt ? new Date(payment.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
+      notes: desc,
+      lines: [
+        {
+          account_id: riyadhBankId,
+          cost_center_id: matchedCostCenterId,
+          notes: desc,
+          debit: amt.toFixed(2),
+          credit: '0.00',
+        },
+        {
+          account_id: promissoryNoteAccId,
+          cost_center_id: matchedCostCenterId,
+          notes: desc,
+          debit: '0.00',
+          credit: amt.toFixed(2),
+        },
+      ],
+    });
+    setIsExpenseModalOpen(true);
+  };
+
   const handleToggleExpenseVat = (enabled: boolean) => {
     setIncludeExpenseVat(enabled);
     if (!selectedExpense) return;
@@ -768,7 +861,15 @@ export default function AccountingReviewPage() {
       }
 
       const payload: any = {
-        ...(selectedExpense.isFeed
+        ...(selectedExpense.isInstallmentPayment
+          ? {
+              installmentPaymentId: selectedExpense.id,
+              orderId: selectedExpense.orderId,
+              clientId: selectedExpense.clientId,
+              clientName: selectedExpense.ClientName,
+              attachmentUrl: selectedExpense.transferReceipt || '',
+            }
+          : selectedExpense.isFeed
           ? { feedId: selectedExpense.id }
           : { expenseId: selectedExpense.id }),
         expenseType: selectedExpense.expenseType,
@@ -798,6 +899,7 @@ export default function AccountingReviewPage() {
       showToast('تم ترحيل قيد مصروف العهدة إلى دفترة بنجاح!', 'success');
       setIsExpenseModalOpen(false);
       fetchExpenses();
+      fetchInstallmentPayments();
     } catch (err: any) {
       console.error('Error posting expense journal:', err);
       showToast(err.response?.data?.message || 'حدث خطأ أثناء ترحيل المصروف لدفترة', 'error');
@@ -836,20 +938,38 @@ export default function AccountingReviewPage() {
       } else if (manualTargetOrder) {
         const contractNumber = manualTargetOrder.arrivals?.[0]?.InternalmusanedContract || '';
         const clientName = manualTargetOrder.ClientName || manualTargetOrder.client?.fullname || '';
-        const res = await axios.post('/api/daftra/mark-manually-posted', {
-          orderId: manualTargetOrder.id,
-          daftraJournalNumber: manualJournalNumber,
-          notes: manualNotes,
-          userId: currentUserId,
-          clientName,
-          contractNumber
-        });
-        showToast(res.data.message || 'تم تعيين القيد كمرحل مسبقاً بنجاح!', 'success');
-        setIsManualModalOpen(false);
-        if (isModalOpen && selectedOrder?.id === manualTargetOrder.id) {
-          setIsModalOpen(false);
+        if (manualTargetOrder.__rowType === 'installment_payment' && manualTargetOrder.__paymentRecord?.id) {
+          const res = await axios.post('/api/daftra/mark-manually-posted', {
+            installmentPaymentId: manualTargetOrder.__paymentRecord.id,
+            daftraJournalNumber: manualJournalNumber,
+            notes: manualNotes,
+            userId: currentUserId,
+            clientName,
+            contractNumber
+          });
+          showToast(res.data.message || 'تم تعيين قيد الدفعة كمرحل مسبقاً بنجاح!', 'success');
+          setIsManualModalOpen(false);
+          if (isModalOpen && selectedOrder?.id === manualTargetOrder.id) {
+            setIsModalOpen(false);
+          }
+          fetchInstallmentPayments();
+        } else {
+          const res = await axios.post('/api/daftra/mark-manually-posted', {
+            orderId: manualTargetOrder.id,
+            journalStage: manualJournalStage,
+            daftraJournalNumber: manualJournalNumber,
+            notes: manualNotes,
+            userId: currentUserId,
+            clientName,
+            contractNumber
+          });
+          showToast(res.data.message || 'تم تعيين القيد كمرحل مسبقاً بنجاح!', 'success');
+          setIsManualModalOpen(false);
+          if (isModalOpen && selectedOrder?.id === manualTargetOrder.id) {
+            setIsModalOpen(false);
+          }
+          fetchOrders();
         }
-        fetchOrders();
       }
     } catch (err: any) {
       console.error('Error marking as manually posted:', err);
@@ -1068,6 +1188,332 @@ export default function AccountingReviewPage() {
     return '';
   };
 
+  const findMaleOfficeAccounts = (officeName: string, postingAccounts: any[]) => {
+    let officeDebitId = '';
+    let officeExpenseCreditId = '';
+    const officeKw = getOfficeArabicKeyword(officeName || '');
+    if (!officeKw || !postingAccounts || postingAccounts.length === 0) {
+      return { officeDebitId, officeExpenseCreditId };
+    }
+    const normKw = normalizeArabic(officeKw);
+
+    // 1. مدين: حساب المكتب فقط (بدون كلمة مبيعات أو إيراد أو مصروف أو مردود أو ضريبة)
+    const matchedOfficeAcc =
+      postingAccounts.find((acc: any) => {
+        const a = acc.JournalAccount || acc;
+        const normName = normalizeArabic((a.name || '').trim());
+        if (
+          normName.includes('مبيعات') ||
+          normName.includes('ايراد') ||
+          normName.includes('مصروف') ||
+          normName.includes('مردود') ||
+          normName.includes('ضريب')
+        ) {
+          return false;
+        }
+        return normName.includes('مكتب') && normName.includes(normKw);
+      }) ||
+      postingAccounts.find((acc: any) => {
+        const a = acc.JournalAccount || acc;
+        const normName = normalizeArabic((a.name || '').trim());
+        if (
+          normName.includes('مبيعات') ||
+          normName.includes('ايراد') ||
+          normName.includes('مصروف') ||
+          normName.includes('مردود') ||
+          normName.includes('ضريب')
+        ) {
+          return false;
+        }
+        return normName.includes(normKw);
+      });
+
+    if (matchedOfficeAcc) {
+      const a = matchedOfficeAcc.JournalAccount || matchedOfficeAcc;
+      officeDebitId = a.id;
+    }
+
+    // 2. دائن: حساب مصروفات المكتب الخارجي (مثال: مصروف مكتب حام أو مصروفات مكتب حام)
+    const matchedOfficeExpenseAcc =
+      postingAccounts.find((acc: any) => {
+        const a = acc.JournalAccount || acc;
+        const normName = normalizeArabic((a.name || '').trim());
+        return normName.includes('مصروف') && normName.includes('مكتب') && normName.includes(normKw);
+      }) ||
+      postingAccounts.find((acc: any) => {
+        const a = acc.JournalAccount || acc;
+        const normName = normalizeArabic((a.name || '').trim());
+        return normName.includes('مصروف') && normName.includes(normKw);
+      });
+
+    if (matchedOfficeExpenseAcc) {
+      const a = matchedOfficeExpenseAcc.JournalAccount || matchedOfficeExpenseAcc;
+      officeExpenseCreditId = a.id;
+    }
+
+    return { officeDebitId, officeExpenseCreditId };
+  };
+
+  const findInstallmentAccounts = (postingAccounts: any[]) => {
+    let riyadhCardId = '';
+    let riyadhBankId = '';
+    let promissoryNoteAccId = '';
+    let govExpensesAccId = '';
+
+    if (!postingAccounts || postingAccounts.length === 0) {
+      return { riyadhCardId, riyadhBankId, promissoryNoteAccId, govExpensesAccId };
+    }
+
+    // 1. بطاقة المصروفات (بطاقة بنك الرياض)
+    const cardAcc =
+      postingAccounts.find((acc: any) => {
+        const a = acc.JournalAccount || acc;
+        const n = normalizeArabic(a.name || '');
+        return n.includes('بطاق') && (n.includes('رياض') || n.includes('2298') || n.includes('مصروف'));
+      }) ||
+      postingAccounts.find((acc: any) => {
+        const a = acc.JournalAccount || acc;
+        return normalizeArabic(a.name || '').includes('بطاق');
+      });
+    if (cardAcc) riyadhCardId = (cardAcc.JournalAccount || cardAcc).id;
+
+    // 2. حساب بنك الرياض (وليس بطاقة المصروفات)
+    const bankAcc =
+      postingAccounts.find((acc: any) => {
+        const a = acc.JournalAccount || acc;
+        const n = normalizeArabic(a.name || '');
+        return (
+          (n.includes('بنك') || n.includes('حساب')) &&
+          n.includes('رياض') &&
+          !n.includes('بطاق') &&
+          !n.includes('مصروف') &&
+          !n.includes('ايراد')
+        );
+      }) ||
+      postingAccounts.find((acc: any) => {
+        const a = acc.JournalAccount || acc;
+        const n = normalizeArabic(a.name || '');
+        return n.includes('رياض') && !n.includes('بطاق') && !n.includes('مصروف') && !n.includes('ايراد');
+      });
+    if (bankAcc) riyadhBankId = (bankAcc.JournalAccount || bankAcc).id;
+
+    // 3. حساب سند لأمر
+    const promAcc =
+      postingAccounts.find((acc: any) => {
+        const a = acc.JournalAccount || acc;
+        const n = normalizeArabic(a.name || '');
+        return n.includes('سند') && (n.includes('امر') || n.includes('لامر'));
+      }) ||
+      postingAccounts.find((acc: any) => {
+        const a = acc.JournalAccount || acc;
+        return normalizeArabic(a.name || '').includes('سند');
+      });
+    if (promAcc) promissoryNoteAccId = (promAcc.JournalAccount || promAcc).id;
+
+    // 4. حساب مصاريف حكومية
+    const govAcc =
+      postingAccounts.find((acc: any) => {
+        const a = acc.JournalAccount || acc;
+        const n = normalizeArabic(a.name || '');
+        return (n.includes('مصاريف') || n.includes('مصروف')) && n.includes('حكوم');
+      }) ||
+      postingAccounts.find((acc: any) => {
+        const a = acc.JournalAccount || acc;
+        return normalizeArabic(a.name || '').includes('حكوم');
+      });
+    if (govAcc) govExpensesAccId = (govAcc.JournalAccount || govAcc).id;
+
+    return { riyadhCardId, riyadhBankId, promissoryNoteAccId, govExpensesAccId };
+  };
+
+  const buildInstallmentEntries = (
+    order: any,
+    clientAccId: string,
+    revenueAccId: string,
+    taxAccId: string,
+    costCenterId: string,
+    postingAccounts: any[]
+  ) => {
+    const today = new Date().toISOString().split('T')[0];
+    const total = parseFloat(order.Total) || 0;
+    const hasExplicitFields = order.AmountWithoutTax != null && order.TaxAmount != null;
+    const revenue = hasExplicitFields
+      ? parseFloat(Number(order.AmountWithoutTax).toFixed(2))
+      : parseFloat((total / 1.15).toFixed(2));
+    const tax = hasExplicitFields
+      ? parseFloat(Number(order.TaxAmount).toFixed(2))
+      : parseFloat((total - revenue).toFixed(2));
+    const insurance = parseFloat(order.InsuranceAmount) || 0;
+    const totalWithInsurance = parseFloat((total + insurance).toFixed(2));
+    const paid = parseFloat(order.paid) || 0;
+    const remainingWithInsurance = parseFloat(Math.max(0, totalWithInsurance - paid).toFixed(2));
+    const promissoryAmount = order.PromissoryNoteAmount != null ? parseFloat(order.PromissoryNoteAmount) || 0 : 100;
+
+    const contractNumber = order.arrivals?.[0]?.InternalmusanedContract?.trim() || '';
+    const contractText = contractNumber ? ` رقم ${contractNumber}` : '';
+    const clientName = order.ClientName || '';
+
+    const { riyadhCardId, riyadhBankId, promissoryNoteAccId, govExpensesAccId } =
+      findInstallmentAccounts(postingAccounts);
+
+    const invoiceAttachments = order.contract ? [order.contract] : [];
+    const invoiceLabels = order.contract ? ['ملف الفاتورة'] : [];
+    const thirdAttachments = [order.transferReceipt, order.orderDocument].filter(Boolean);
+    const thirdLabels = [
+      order.transferReceipt ? 'إيصال الدفعة المسددة' : null,
+      order.orderDocument ? 'ملف سند لأمر' : null,
+    ].filter(Boolean) as string[];
+    const promAttachments = order.orderDocument ? [order.orderDocument] : [];
+    const promLabels = order.orderDocument ? ['ملف سند لأمر'] : [];
+
+    return [
+      {
+        stage: 'primary' as const,
+        step: 1 as const,
+        title: 'قيد الإيراد والعميل',
+        date: today,
+        notes: `قيمة العقد (دفعات) للعميل ${clientName}${contractText}`,
+        attachmentUrls: invoiceAttachments,
+        attachmentLabels: invoiceLabels,
+        lines: [
+          {
+            id: 1,
+            type: 'client',
+            label: 'حساب العميل (مدين)',
+            debit: total ? String(total) : '0.00',
+            credit: '0.00',
+            account_id: clientAccId,
+            cost_center_id: costCenterId,
+            notes: `قيمة العقد للعميل ${clientName}${contractText}`,
+          },
+          {
+            id: 2,
+            type: 'revenue',
+            label: 'إيراد مبيعات المكتب (دائن)',
+            debit: '0.00',
+            credit: revenue ? String(revenue) : '0.00',
+            account_id: revenueAccId,
+            cost_center_id: costCenterId,
+            notes: `إيراد العقد للعميل ${clientName}${contractText}`,
+          },
+          {
+            id: 3,
+            type: 'tax',
+            label: 'ضريبة المبيعات (دائن)',
+            debit: '0.00',
+            credit: tax ? String(tax) : '0.00',
+            account_id: taxAccId,
+            cost_center_id: costCenterId,
+            notes: `ضريبة القيمة المضافة لعقد ${clientName}${contractText}`,
+          },
+        ],
+      },
+      {
+        stage: 'secondary' as const,
+        step: 2 as const,
+        title: 'المبلغ الشامل والتأمين مقابل بطاقة المصروفات',
+        date: today,
+        notes: `قيمة العقد مع التأمين للعميل ${clientName}${contractText}`,
+        attachmentUrls: invoiceAttachments,
+        attachmentLabels: invoiceLabels,
+        lines: [
+          {
+            id: 1,
+            type: 'client_insurance',
+            label: 'حساب العميل (مدين - المبلغ + التأمين)',
+            debit: totalWithInsurance ? String(totalWithInsurance) : '0.00',
+            credit: '0.00',
+            account_id: clientAccId,
+            cost_center_id: costCenterId,
+            notes: `المبلغ كامل + التأمين لعقد ${clientName}${contractText}`,
+          },
+          {
+            id: 2,
+            type: 'expense_card',
+            label: 'بطاقة المصروفات - بطاقة بنك الرياض (دائن)',
+            debit: '0.00',
+            credit: totalWithInsurance ? String(totalWithInsurance) : '0.00',
+            account_id: riyadhCardId,
+            cost_center_id: costCenterId,
+            notes: `سداد عبر بطاقة المصروفات لعقد ${clientName}${contractText}`,
+          },
+        ],
+      },
+      {
+        stage: 'third' as const,
+        step: 3 as const,
+        title: 'إثبات الدفعة المسددة وسند الأمر',
+        date: today,
+        notes: `تحصيل الدفعة الأولى وسند لأمر لعقد ${clientName}${contractText}`,
+        attachmentUrls: thirdAttachments,
+        attachmentLabels: thirdLabels,
+        lines: [
+          {
+            id: 1,
+            type: 'bank_riyadh',
+            label: 'حساب بنك الرياض (مدين - المبلغ المدفوع)',
+            debit: paid ? String(paid) : '0.00',
+            credit: '0.00',
+            account_id: riyadhBankId,
+            cost_center_id: costCenterId,
+            notes: `الدفعة المسددة لعقد ${clientName}${contractText}`,
+          },
+          {
+            id: 2,
+            type: 'promissory_note',
+            label: 'حساب سند لأمر (مدين - المبلغ المتبقي شامل التأمين)',
+            debit: remainingWithInsurance ? String(remainingWithInsurance) : '0.00',
+            credit: '0.00',
+            account_id: promissoryNoteAccId,
+            cost_center_id: costCenterId,
+            notes: `المبلغ المتبقي شامل التأمين بموجب سند لأمر لعقد ${clientName}${contractText}`,
+          },
+          {
+            id: 3,
+            type: 'client_total',
+            label: 'حساب العميل (دائن - إجمالي العقد شامل التأمين)',
+            debit: '0.00',
+            credit: totalWithInsurance ? String(totalWithInsurance) : '0.00',
+            account_id: clientAccId,
+            cost_center_id: costCenterId,
+            notes: `إجمالي العقد شامل التأمين للعميل ${clientName}${contractText}`,
+          },
+        ],
+      },
+      {
+        stage: 'fourth' as const,
+        step: 4 as const,
+        title: 'رسوم سند لأمر ومصاريف حكومية',
+        date: today,
+        notes: `رسوم سند لأمر لعقد ${clientName}${contractText}`,
+        attachmentUrls: promAttachments,
+        attachmentLabels: promLabels,
+        lines: [
+          {
+            id: 1,
+            type: 'client_prom_fee',
+            label: 'حساب العميل (مدين - قيمة سند لأمر)',
+            debit: String(promissoryAmount),
+            credit: '0.00',
+            account_id: clientAccId,
+            cost_center_id: costCenterId,
+            notes: `قيمة سند لأمر لعقد ${clientName}${contractText}`,
+          },
+          {
+            id: 2,
+            type: 'gov_expenses',
+            label: 'حساب مصاريف حكومية (دائن)',
+            debit: '0.00',
+            credit: String(promissoryAmount),
+            account_id: govExpensesAccId,
+            cost_center_id: costCenterId,
+            notes: `مصاريف حكومية (سند لأمر) لعقد ${clientName}${contractText}`,
+          },
+        ],
+      },
+    ];
+  };
+
   const openReviewModal = (order: any) => {
     setSelectedOrder(order);
     
@@ -1245,10 +1691,13 @@ export default function AccountingReviewPage() {
     }
 
     const contractText = contractNumber ? ` رقم ${contractNumber}` : '';
+    const targetOffice = order.officeName || order.arrivals?.[0]?.office || order.office || '';
+    
+    const genderTag = order.isMaleOrder ? ' (رجالي)' : '';
     
     setJournalEntry({
       date: new Date().toISOString().split('T')[0],
-      notes: `قيمة العقد للعميل ${order.ClientName || ''}${contractText}`,
+      notes: `قيمة العقد${genderTag} للعميل ${order.ClientName || ''}${contractText}`,
       currency: 'SAR ريال سعودي',
       clientDebit: total,
       revenueCredit: revenue,
@@ -1261,7 +1710,7 @@ export default function AccountingReviewPage() {
           credit: '0.00',
           account_id: matchedClientAccountId,
           cost_center_id: matchedCostCenterId,
-          notes: `قيمة العقد للعميل ${order.ClientName}${contractText}`
+          notes: `قيمة العقد${genderTag} للعميل ${order.ClientName}${contractText}`
         },
         {
           id: 2,
@@ -1270,7 +1719,7 @@ export default function AccountingReviewPage() {
           credit: revenue ? String(revenue) : '',
           account_id: matchedRevenueAccountId,
           cost_center_id: matchedCostCenterId,
-          notes: `إيراد العقد للعميل ${order.ClientName}${contractText}`
+          notes: `إيراد العقد${genderTag} للعميل ${order.ClientName}${contractText}`
         },
         {
           id: 3,
@@ -1279,11 +1728,73 @@ export default function AccountingReviewPage() {
           credit: tax ? String(tax) : '',
           account_id: matchedTaxAccountId,
           cost_center_id: matchedCostCenterId,
-          notes: `ضريبة القيمة المضافة لعقد ${order.ClientName}${contractText}`
+          notes: `ضريبة القيمة المضافة لعقد${genderTag} ${order.ClientName}${contractText}`
         }
       ]
     });
+
+    if (order.isMaleOrder) {
+      const { officeDebitId, officeExpenseCreditId } = findMaleOfficeAccounts(targetOffice, postingAccounts);
+      const maleNotes = `تسوية مكتب ${targetOffice || ''} لعقد (رجالي) العميل ${order.ClientName || ''}${contractText}`.trim();
+      setSecondJournalEntry({
+        date: new Date().toISOString().split('T')[0],
+        notes: maleNotes,
+        currency: 'SAR ريال سعودي',
+        lines: [
+          {
+            id: 1,
+            type: 'office_debit',
+            debit: '2950',
+            credit: '0.00',
+            account_id: officeDebitId,
+            cost_center_id: matchedCostCenterId,
+            notes: maleNotes,
+          },
+          {
+            id: 2,
+            type: 'office_expense_credit',
+            debit: '0.00',
+            credit: '2950',
+            account_id: officeExpenseCreditId,
+            cost_center_id: matchedCostCenterId,
+            notes: maleNotes,
+          },
+        ],
+      });
+    } else {
+      setSecondJournalEntry({
+        date: new Date().toISOString().split('T')[0],
+        notes: '',
+        currency: 'SAR ريال سعودي',
+        lines: [],
+      });
+    }
     
+    if (order.isInstallmentFemaleOrder) {
+      setInstallmentEntries(
+        buildInstallmentEntries(
+          order,
+          matchedClientAccountId,
+          matchedRevenueAccountId,
+          matchedTaxAccountId,
+          matchedCostCenterId,
+          postingAccounts
+        )
+      );
+      const firstPending = !order.isJournalPosted
+        ? 1
+        : !order.isSecondJournalPosted
+        ? 2
+        : !order.isThirdJournalPosted
+        ? 3
+        : 4;
+      setInstallmentModalStep(firstPending as 1 | 2 | 3 | 4);
+    } else {
+      setInstallmentEntries([]);
+      setInstallmentModalStep(1);
+    }
+
+    setMaleModalStep(order.isMaleOrder && order.isJournalPosted && !order.isSecondJournalPosted ? 2 : 1);
     setIsModalOpen(true);
   };
 
@@ -1449,10 +1960,157 @@ export default function AccountingReviewPage() {
       if (!hasChanges) return prev;
       return { ...prev, lines: updatedLines };
     });
+
+    if (selectedOrder.isMaleOrder) {
+      setSecondJournalEntry((prev) => {
+        if (!prev.lines || prev.lines.length === 0) return prev;
+        const postingAccounts = accounts.filter((acc: any) => !acc.is_category && !acc.JournalAccount?.is_category);
+        const orderClientName = (selectedOrder.ClientName || '').trim();
+        const contractNumber = selectedOrder.arrivals && selectedOrder.arrivals.length > 0
+          ? (selectedOrder.arrivals[0].InternalmusanedContract || '').trim()
+          : '';
+        const normContract = contractNumber.replace(/\D/g, '');
+        const normClient = normalizeArabic(orderClientName);
+
+        let matchedCostCenterId = '';
+        if (costCenters && costCenters.length > 0) {
+          const matched = costCenters.find((cc: any) => {
+            const c = cc.CostCenter || cc;
+            const name = (c.name || '').trim();
+            const normName = normalizeArabic(name);
+            const nameDigits = name.replace(/\D/g, '');
+            if (normContract && normContract.length >= 5 && nameDigits.includes(normContract)) return true;
+            if (normClient && normClient.length >= 3 && normName.includes(normClient)) return true;
+            const clientWords = orderClientName.split(/\s+/).filter((w: string) => w.length >= 3);
+            return clientWords.length > 0 && clientWords.every((w: string) => normName.includes(normalizeArabic(w)));
+          });
+          if (matched) matchedCostCenterId = (matched.CostCenter || matched).id;
+        }
+
+        const targetOffice = selectedOrder.officeName || selectedOrder.arrivals?.[0]?.office || selectedOrder.office || '';
+        const { officeDebitId, officeExpenseCreditId } = findMaleOfficeAccounts(targetOffice, postingAccounts);
+
+        let hasChanges = false;
+        const updatedLines = prev.lines.map((line) => {
+          const newLine = { ...line };
+          if (!newLine.cost_center_id && matchedCostCenterId) {
+            newLine.cost_center_id = matchedCostCenterId;
+            hasChanges = true;
+          }
+          if (!newLine.account_id) {
+            if (newLine.type === 'office_debit' && officeDebitId) {
+              newLine.account_id = officeDebitId;
+              hasChanges = true;
+            } else if (newLine.type === 'office_expense_credit' && officeExpenseCreditId) {
+              newLine.account_id = officeExpenseCreditId;
+              hasChanges = true;
+            }
+          }
+          return newLine;
+        });
+
+        if (!hasChanges) return prev;
+        return { ...prev, lines: updatedLines };
+      });
+    }
+
+    if (selectedOrder.isInstallmentFemaleOrder) {
+      setInstallmentEntries((prev) => {
+        if (!prev || prev.length === 0) return prev;
+        const postingAccounts = accounts.filter((acc: any) => !acc.is_category && !acc.JournalAccount?.is_category);
+        const orderClientName = (selectedOrder.ClientName || '').trim();
+        const contractNumber = selectedOrder.arrivals && selectedOrder.arrivals.length > 0
+          ? (selectedOrder.arrivals[0].InternalmusanedContract || '').trim()
+          : '';
+        const normContract = contractNumber.replace(/\D/g, '');
+        const normClient = normalizeArabic(orderClientName);
+
+        let matchedCostCenterId = '';
+        if (costCenters && costCenters.length > 0) {
+          const matched = costCenters.find((cc: any) => {
+            const c = cc.CostCenter || cc;
+            const name = (c.name || '').trim();
+            const normName = normalizeArabic(name);
+            const nameDigits = name.replace(/\D/g, '');
+            if (normContract && normContract.length >= 5 && nameDigits.includes(normContract)) return true;
+            if (normClient && normClient.length >= 3 && normName.includes(normClient)) return true;
+            const clientWords = orderClientName.split(/\s+/).filter((w: string) => w.length >= 3);
+            return clientWords.length > 0 && clientWords.every((w: string) => normName.includes(normalizeArabic(w)));
+          });
+          if (matched) matchedCostCenterId = (matched.CostCenter || matched).id;
+        }
+
+        let matchedClientAccountId = '';
+        const clientCandidateAccounts = postingAccounts.filter((acc: any) => {
+          const a = acc.JournalAccount || acc;
+          const code = String(a.code || '');
+          return code.startsWith('1104') || code.startsWith('110');
+        });
+        const poolToSearch = clientCandidateAccounts.length > 0 ? clientCandidateAccounts : postingAccounts;
+        const matchedClientAcc = poolToSearch.find((acc: any) => {
+          const a = acc.JournalAccount || acc;
+          const name = (a.name || '').trim();
+          const normName = normalizeArabic(name);
+          const nameDigits = name.replace(/\D/g, '');
+          if (normContract && normContract.length >= 5 && nameDigits.includes(normContract)) return true;
+          if (normClient && normClient.length >= 3 && normName.includes(normClient)) return true;
+          const clientWords = orderClientName.split(/\s+/).filter((w: string) => w.length >= 3);
+          return clientWords.length > 0 && clientWords.every((w: string) => normName.includes(normalizeArabic(w)));
+        });
+        if (matchedClientAcc) {
+          matchedClientAccountId = (matchedClientAcc.JournalAccount || matchedClientAcc).id;
+        }
+
+        const { riyadhCardId, riyadhBankId, promissoryNoteAccId, govExpensesAccId } =
+          findInstallmentAccounts(postingAccounts);
+
+        const clientTypes = new Set(['client', 'client_insurance', 'client_total', 'client_prom_fee']);
+        let hasChanges = false;
+        const nextEntries = prev.map((entry) => ({
+          ...entry,
+          lines: entry.lines.map((line) => {
+            const newLine = { ...line };
+            if (!newLine.cost_center_id && matchedCostCenterId) {
+              newLine.cost_center_id = matchedCostCenterId;
+              hasChanges = true;
+            }
+            if (!newLine.account_id) {
+              if (clientTypes.has(newLine.type) && matchedClientAccountId) {
+                newLine.account_id = matchedClientAccountId;
+                hasChanges = true;
+              } else if (newLine.type === 'expense_card' && riyadhCardId) {
+                newLine.account_id = riyadhCardId;
+                hasChanges = true;
+              } else if (newLine.type === 'bank_riyadh' && riyadhBankId) {
+                newLine.account_id = riyadhBankId;
+                hasChanges = true;
+              } else if (newLine.type === 'promissory_note' && promissoryNoteAccId) {
+                newLine.account_id = promissoryNoteAccId;
+                hasChanges = true;
+              } else if (newLine.type === 'gov_expenses' && govExpensesAccId) {
+                newLine.account_id = govExpensesAccId;
+                hasChanges = true;
+              }
+            }
+            return newLine;
+          }),
+        }));
+
+        if (!hasChanges) return prev;
+        return nextEntries;
+      });
+    }
   }, [accounts, costCenters, isModalOpen, selectedOrder]);
 
   const updateLine = (lineId: number, field: string, value: any) => {
     setJournalEntry(prev => ({
+      ...prev,
+      lines: prev.lines.map(line => line.id === lineId ? { ...line, [field]: value } : line)
+    }));
+  };
+
+  const updateSecondLine = (lineId: number, field: string, value: any) => {
+    setSecondJournalEntry(prev => ({
       ...prev,
       lines: prev.lines.map(line => line.id === lineId ? { ...line, [field]: value } : line)
     }));
@@ -1468,18 +2126,32 @@ export default function AccountingReviewPage() {
     return cleaned;
   };
 
+  const validateJournalLines = (lines: any[], label: string): string | null => {
+    if (!lines || lines.length === 0) {
+      return `لا يوجد أسطر في ${label}`;
+    }
+    const totalDebit = lines.reduce((sum, l) => sum + (parseFloat(String(l.debit)) || 0), 0);
+    const totalCredit = lines.reduce((sum, l) => sum + (parseFloat(String(l.credit)) || 0), 0);
+    if (totalDebit <= 0 || totalCredit <= 0) {
+      return `مبالغ ${label} يجب أن تكون أكبر من صفر`;
+    }
+    if (Math.abs(totalDebit - totalCredit) > 0.05) {
+      return `تنبيه: ${label} غير متزن! الفرق: ${Math.abs(totalDebit - totalCredit).toFixed(2)} ر.س`;
+    }
+    if (lines.some((l) => !l.account_id)) {
+      return `يرجى تحديد جميع الحسابات المطلوبة في ${label}`;
+    }
+    return null;
+  };
+
   const submitJournalEntry = async () => {
-    if (!journalEntry.lines || journalEntry.lines.length === 0) {
-      showToast('لا يوجد أسطر للقيد المحاسبي', 'warning');
+    const err1 = validateJournalLines(journalEntry.lines, 'القيد الأول');
+    if (err1) {
+      showToast(err1, 'warning');
       return;
     }
 
     const totalDebit = journalEntry.lines.reduce((sum, l) => sum + (parseFloat(String(l.debit)) || 0), 0);
-    const totalCredit = journalEntry.lines.reduce((sum, l) => sum + (parseFloat(String(l.credit)) || 0), 0);
-    if (Math.abs(totalDebit - totalCredit) > 0.05) {
-      showToast(`تنبيه: القيد المحاسبي غير متزن! الفرق: ${(totalDebit - totalCredit).toFixed(2)} ر.س`, 'warning');
-      return;
-    }
 
     setSubmittingJournal(true);
     try {
@@ -1530,8 +2202,20 @@ export default function AccountingReviewPage() {
         }))
       };
       const res = await axios.post('/api/daftra/journal-entries', payload);
-      showToast('تم ترحيل القيد إلى دفترة وتسجيله في سجل النظام المحاسبي بنجاح!', 'success');
-      setIsModalOpen(false);
+      showToast('تم ترحيل القيد الأول إلى دفترة وتسجيله في سجل النظام المحاسبي بنجاح!', 'success');
+      if (selectedOrder?.isMaleOrder && !selectedOrder?.isSecondJournalPosted) {
+        setSelectedOrder((prev: any) =>
+          prev
+            ? {
+                ...prev,
+                isJournalPosted: true,
+                daftraJournalId: String(res.data?.daftraJournalId || ''),
+              }
+            : prev
+        );
+      } else {
+        setIsModalOpen(false);
+      }
       fetchOrders();
     } catch (err: any) {
       console.error('Submit Error:', err);
@@ -1543,8 +2227,350 @@ export default function AccountingReviewPage() {
     }
   };
 
-  const pendingOrders = orders.filter(order => !order.isJournalPosted && order.AmountWithoutTax != null && order.TaxAmount != null);
-  const postedOrders = orders.filter(order => !!order.isJournalPosted && order.AmountWithoutTax != null && order.TaxAmount != null);
+  const submitSecondJournalEntry = async () => {
+    const err2 = validateJournalLines(secondJournalEntry.lines, 'القيد الثاني');
+    if (err2) {
+      showToast(err2, 'warning');
+      return;
+    }
+
+    const totalDebit = secondJournalEntry.lines.reduce((sum, l) => sum + (parseFloat(String(l.debit)) || 0), 0);
+
+    setSubmittingSecondJournal(true);
+    try {
+      const contractNumber = selectedOrder?.arrivals?.[0]?.InternalmusanedContract || '';
+      const clientName = selectedOrder?.ClientName || selectedOrder?.client?.fullname || '';
+      const clientId = selectedOrder?.client?.id || selectedOrder?.clientId || null;
+
+      const primaryCcId = secondJournalEntry.lines.find(l => !!l.cost_center_id)?.cost_center_id;
+      const costCenterObj = costCenters.find(c => String(c.id || c.CostCenter?.id) === String(primaryCcId));
+      const costCenterName = costCenterObj ? (costCenterObj.CostCenter?.name || costCenterObj.name) : '';
+
+      const payload = {
+        orderId: selectedOrder?.id,
+        journalStage: 'secondary',
+        contractNumber,
+        clientName,
+        clientId,
+        userId: currentUserId,
+        date: secondJournalEntry.date,
+        notes: secondJournalEntry.notes,
+        costCenterName,
+        totalAmount: totalDebit,
+        lines: secondJournalEntry.lines.map((l) => ({
+          ...l,
+          debit: parseFloat(String(l.debit)) || 0,
+          credit: parseFloat(String(l.credit)) || 0,
+        }))
+      };
+      const res = await axios.post('/api/daftra/journal-entries', payload);
+      showToast('تم ترحيل القيد الثاني (تسوية المكتب) إلى دفترة بنجاح!', 'success');
+      if (selectedOrder?.isJournalPosted) {
+        setIsModalOpen(false);
+      } else {
+        setSelectedOrder((prev: any) =>
+          prev
+            ? {
+                ...prev,
+                isSecondJournalPosted: true,
+                secondDaftraJournalId: String(res.data?.daftraJournalId || ''),
+              }
+            : prev
+        );
+      }
+      fetchOrders();
+    } catch (err: any) {
+      console.error('Submit Second Journal Error:', err);
+      const daftraError = err.response?.data?.error || err.response?.data?.message;
+      const errorMsg = daftraError?.message || (typeof daftraError === 'string' ? daftraError : JSON.stringify(daftraError)) || err.message;
+      showToast('حدث خطأ أثناء ترحيل القيد الثاني: ' + errorMsg, 'error');
+    } finally {
+      setSubmittingSecondJournal(false);
+    }
+  };
+
+  const submitBothMaleJournals = async () => {
+    if (!selectedOrder?.isMaleOrder) return;
+
+    if (!selectedOrder.isJournalPosted) {
+      const err1 = validateJournalLines(journalEntry.lines, 'القيد الأول');
+      if (err1) {
+        showToast(err1, 'warning');
+        return;
+      }
+    }
+
+    if (!selectedOrder.isSecondJournalPosted) {
+      const err2 = validateJournalLines(secondJournalEntry.lines, 'القيد الثاني');
+      if (err2) {
+        showToast(err2, 'warning');
+        return;
+      }
+    }
+
+    const d1 = journalEntry.lines.reduce((s, l) => s + (parseFloat(String(l.debit)) || 0), 0);
+    const d2 = secondJournalEntry.lines.reduce((s, l) => s + (parseFloat(String(l.debit)) || 0), 0);
+
+    setSubmittingJournal(true);
+    setSubmittingSecondJournal(true);
+    try {
+      const contractNumber = selectedOrder?.arrivals?.[0]?.InternalmusanedContract || '';
+      const clientName = selectedOrder?.ClientName || selectedOrder?.client?.fullname || '';
+      const clientId = selectedOrder?.client?.id || selectedOrder?.clientId || null;
+
+      if (!selectedOrder.isJournalPosted) {
+        const primaryCcId = journalEntry.lines.find(l => !!l.cost_center_id)?.cost_center_id;
+        const costCenterObj = costCenters.find(c => String(c.id || c.CostCenter?.id) === String(primaryCcId));
+        const costCenterName = costCenterObj ? (costCenterObj.CostCenter?.name || costCenterObj.name) : '';
+        const clientLine = journalEntry.lines.find((l: any) => l.type === 'client') || journalEntry.lines[0];
+        const revLine = journalEntry.lines.find((l: any) => l.type === 'revenue') || journalEntry.lines[1];
+        const taxLine = journalEntry.lines.find((l: any) => l.type === 'tax') || journalEntry.lines[2];
+        const clientAccObj = accounts.find(a => String(a.id || a.JournalAccount?.id) === String(clientLine?.account_id));
+        const revAccObj = accounts.find(a => String(a.id || a.JournalAccount?.id) === String(revLine?.account_id));
+        const taxAccObj = accounts.find(a => String(a.id || a.JournalAccount?.id) === String(taxLine?.account_id));
+
+        const res1 = await axios.post('/api/daftra/journal-entries', {
+          orderId: selectedOrder.id,
+          journalStage: 'primary',
+          contractNumber,
+          clientName,
+          clientId,
+          userId: currentUserId,
+          date: journalEntry.date,
+          notes: journalEntry.notes,
+          costCenterName,
+          clientAccountName: clientAccObj ? (clientAccObj.JournalAccount?.name || clientAccObj.name) : '',
+          revenueAccountName: revAccObj ? (revAccObj.JournalAccount?.name || revAccObj.name) : '',
+          taxAccountName: taxAccObj ? (taxAccObj.JournalAccount?.name || taxAccObj.name) : '',
+          totalAmount: parseFloat(String(clientLine?.debit || d1)) || 0,
+          revenueAmount: parseFloat(String(revLine?.credit || 0)) || 0,
+          taxAmount: parseFloat(String(taxLine?.credit || 0)) || 0,
+          lines: journalEntry.lines.map((l) => ({
+            ...l,
+            debit: parseFloat(String(l.debit)) || 0,
+            credit: parseFloat(String(l.credit)) || 0,
+          })),
+        });
+        setSelectedOrder((prev: any) =>
+          prev
+            ? { ...prev, isJournalPosted: true, daftraJournalId: String(res1.data?.daftraJournalId || '') }
+            : prev
+        );
+      }
+
+      if (!selectedOrder.isSecondJournalPosted) {
+        const cc2Id = secondJournalEntry.lines.find(l => !!l.cost_center_id)?.cost_center_id;
+        const cc2Obj = costCenters.find(c => String(c.id || c.CostCenter?.id) === String(cc2Id));
+        const cc2Name = cc2Obj ? (cc2Obj.CostCenter?.name || cc2Obj.name) : '';
+
+        await axios.post('/api/daftra/journal-entries', {
+          orderId: selectedOrder.id,
+          journalStage: 'secondary',
+          contractNumber,
+          clientName,
+          clientId,
+          userId: currentUserId,
+          date: secondJournalEntry.date,
+          notes: secondJournalEntry.notes,
+          costCenterName: cc2Name,
+          totalAmount: d2,
+          lines: secondJournalEntry.lines.map((l) => ({
+            ...l,
+            debit: parseFloat(String(l.debit)) || 0,
+            credit: parseFloat(String(l.credit)) || 0,
+          })),
+        });
+      }
+
+      showToast('تم ترحيل القيدين للعقد الرجالي إلى دفترة بنجاح!', 'success');
+      setIsModalOpen(false);
+      fetchOrders();
+    } catch (err: any) {
+      console.error('Submit Both Male Journals Error:', err);
+      const daftraError = err.response?.data?.error || err.response?.data?.message;
+      const errorMsg = daftraError?.message || (typeof daftraError === 'string' ? daftraError : JSON.stringify(daftraError)) || err.message;
+      showToast('حدث خطأ أثناء الترحيل: ' + errorMsg, 'error');
+      fetchOrders();
+    } finally {
+      setSubmittingJournal(false);
+      setSubmittingSecondJournal(false);
+    }
+  };
+
+  const updateInstallmentEntryField = (step: 1 | 2 | 3 | 4, field: 'date' | 'notes', value: string) => {
+    setInstallmentEntries((prev) =>
+      prev.map((entry) => (entry.step === step ? { ...entry, [field]: value } : entry))
+    );
+  };
+
+  const updateInstallmentLine = (step: 1 | 2 | 3 | 4, lineId: number, field: string, value: any) => {
+    setInstallmentEntries((prev) =>
+      prev.map((entry) =>
+        entry.step === step
+          ? {
+              ...entry,
+              lines: entry.lines.map((l) => (l.id === lineId ? { ...l, [field]: value } : l)),
+            }
+          : entry
+      )
+    );
+  };
+
+  const isInstallmentStepPosted = (order: any, step: 1 | 2 | 3 | 4) => {
+    if (!order) return false;
+    if (step === 1) return Boolean(order.isJournalPosted);
+    if (step === 2) return Boolean(order.isSecondJournalPosted);
+    if (step === 3) return Boolean(order.isThirdJournalPosted);
+    return Boolean(order.isFourthJournalPosted);
+  };
+
+  const getInstallmentStepJournalId = (order: any, step: 1 | 2 | 3 | 4) => {
+    if (!order) return '';
+    if (step === 1) return order.daftraJournalId || '';
+    if (step === 2) return order.secondDaftraJournalId || '';
+    if (step === 3) return order.thirdDaftraJournalId || '';
+    return order.fourthDaftraJournalId || '';
+  };
+
+  const buildInstallmentPayload = (entry: typeof installmentEntries[number]) => {
+    const contractNumber = selectedOrder?.arrivals?.[0]?.InternalmusanedContract || '';
+    const clientName = selectedOrder?.ClientName || selectedOrder?.client?.fullname || '';
+    const clientId = selectedOrder?.client?.id || selectedOrder?.clientId || null;
+    const primaryCcId = entry.lines.find((l) => !!l.cost_center_id)?.cost_center_id;
+    const costCenterObj = costCenters.find((c) => String(c.id || c.CostCenter?.id) === String(primaryCcId));
+    const costCenterName = costCenterObj ? (costCenterObj.CostCenter?.name || costCenterObj.name) : '';
+    const totalDebit = entry.lines.reduce((s, l) => s + (parseFloat(String(l.debit)) || 0), 0);
+
+    const payload: any = {
+      orderId: selectedOrder?.id,
+      journalStage: entry.stage,
+      contractNumber,
+      clientName,
+      clientId,
+      userId: currentUserId,
+      date: entry.date,
+      notes: entry.notes,
+      costCenterName,
+      totalAmount: totalDebit,
+      attachmentUrls: entry.attachmentUrls,
+      lines: entry.lines.map((l) => ({
+        ...l,
+        debit: parseFloat(String(l.debit)) || 0,
+        credit: parseFloat(String(l.credit)) || 0,
+      })),
+    };
+
+    if (entry.stage === 'primary') {
+      const clientLine = entry.lines.find((l: any) => l.type === 'client') || entry.lines[0];
+      const revLine = entry.lines.find((l: any) => l.type === 'revenue') || entry.lines[1];
+      const taxLine = entry.lines.find((l: any) => l.type === 'tax') || entry.lines[2];
+      const clientAccObj = accounts.find((a) => String(a.id || a.JournalAccount?.id) === String(clientLine?.account_id));
+      const revAccObj = accounts.find((a) => String(a.id || a.JournalAccount?.id) === String(revLine?.account_id));
+      const taxAccObj = accounts.find((a) => String(a.id || a.JournalAccount?.id) === String(taxLine?.account_id));
+      payload.clientAccountName = clientAccObj ? (clientAccObj.JournalAccount?.name || clientAccObj.name) : '';
+      payload.revenueAccountName = revAccObj ? (revAccObj.JournalAccount?.name || revAccObj.name) : '';
+      payload.taxAccountName = taxAccObj ? (taxAccObj.JournalAccount?.name || taxAccObj.name) : '';
+      payload.revenueAmount = parseFloat(String(revLine?.credit || 0)) || 0;
+      payload.taxAmount = parseFloat(String(taxLine?.credit || 0)) || 0;
+    }
+
+    return payload;
+  };
+
+  const applyPostedStepToSelectedOrder = (step: 1 | 2 | 3 | 4, jId: string) => {
+    setSelectedOrder((prev: any) => {
+      if (!prev) return prev;
+      if (step === 1) return { ...prev, isJournalPosted: true, daftraJournalId: jId };
+      if (step === 2) return { ...prev, isSecondJournalPosted: true, secondDaftraJournalId: jId };
+      if (step === 3) return { ...prev, isThirdJournalPosted: true, thirdDaftraJournalId: jId };
+      return { ...prev, isFourthJournalPosted: true, fourthDaftraJournalId: jId };
+    });
+  };
+
+  const submitInstallmentStep = async (step: 1 | 2 | 3 | 4) => {
+    const entry = installmentEntries.find((e) => e.step === step);
+    if (!entry) return;
+    const err = validateJournalLines(entry.lines, `القيد ${step}`);
+    if (err) {
+      showToast(err, 'warning');
+      return;
+    }
+    setSubmittingInstallmentStep(true);
+    try {
+      const res = await axios.post('/api/daftra/journal-entries', buildInstallmentPayload(entry));
+      const jId = String(res.data?.daftraJournalId || '');
+      applyPostedStepToSelectedOrder(step, jId);
+      showToast(`تم ترحيل القيد ${step} إلى دفترة بنجاح!`, 'success');
+      fetchOrders();
+      if (step < 4) {
+        setInstallmentModalStep((step + 1) as 1 | 2 | 3 | 4);
+      } else {
+        setIsModalOpen(false);
+      }
+    } catch (err: any) {
+      const daftraError = err.response?.data?.error || err.response?.data?.message;
+      const errorMsg = daftraError?.message || (typeof daftraError === 'string' ? daftraError : JSON.stringify(daftraError)) || err.message;
+      showToast(`حدث خطأ أثناء ترحيل القيد ${step}: ` + errorMsg, 'error');
+    } finally {
+      setSubmittingInstallmentStep(false);
+    }
+  };
+
+  const submitAllInstallmentSteps = async () => {
+    if (!selectedOrder?.isInstallmentFemaleOrder) return;
+    const pendingEntries = installmentEntries.filter((e) => {
+      if (isInstallmentStepPosted(selectedOrder, e.step)) return false;
+      const totalDebit = e.lines.reduce((s, l) => s + (parseFloat(String(l.debit)) || 0), 0);
+      if (e.step === 4 && totalDebit <= 0) return false;
+      return true;
+    });
+
+    for (const entry of pendingEntries) {
+      const err = validateJournalLines(entry.lines, `القيد ${entry.step}`);
+      if (err) {
+        setInstallmentModalStep(entry.step);
+        showToast(err, 'warning');
+        return;
+      }
+    }
+
+    setSubmittingInstallmentStep(true);
+    try {
+      for (const entry of pendingEntries) {
+        const res = await axios.post('/api/daftra/journal-entries', buildInstallmentPayload(entry));
+        applyPostedStepToSelectedOrder(entry.step, String(res.data?.daftraJournalId || ''));
+      }
+      showToast('تم ترحيل جميع قيود العقد إلى دفترة بنجاح!', 'success');
+      setIsModalOpen(false);
+      fetchOrders();
+    } catch (err: any) {
+      const daftraError = err.response?.data?.error || err.response?.data?.message;
+      const errorMsg = daftraError?.message || (typeof daftraError === 'string' ? daftraError : JSON.stringify(daftraError)) || err.message;
+      showToast('حدث خطأ أثناء ترحيل القيود: ' + errorMsg, 'error');
+      fetchOrders();
+    } finally {
+      setSubmittingInstallmentStep(false);
+    }
+  };
+
+  const isOrderFullyPosted = (order: any) => {
+    if (order.isMaleOrder) {
+      return Boolean(order.isJournalPosted && order.isSecondJournalPosted);
+    }
+    if (order.isInstallmentFemaleOrder) {
+      const needsFourth = Number(order.PromissoryNoteAmount || 0) > 0;
+      return Boolean(
+        order.isJournalPosted &&
+          order.isSecondJournalPosted &&
+          order.isThirdJournalPosted &&
+          (!needsFourth || order.isFourthJournalPosted)
+      );
+    }
+    return Boolean(order.isJournalPosted);
+  };
+
+  const pendingOrders = orders.filter(order => !isOrderFullyPosted(order) && order.AmountWithoutTax != null && order.TaxAmount != null);
+  const postedOrders = orders.filter(order => isOrderFullyPosted(order) && order.AmountWithoutTax != null && order.TaxAmount != null);
 
   const pendingExpenses = expenses.filter(exp => !exp.isJournalPosted);
   const postedExpenses = expenses.filter(exp => !!exp.isJournalPosted);
@@ -1552,9 +2578,26 @@ export default function AccountingReviewPage() {
   const pendingFeeds = feeds.filter(f => !f.isJournalPosted);
   const postedFeeds = feeds.filter(f => !!f.isJournalPosted);
 
+  const pendingInstallmentPayments = installmentPayments.filter(p => !p.isJournalPosted);
+  const postedInstallmentPayments = installmentPayments.filter(p => !!p.isJournalPosted);
+
   const currentList = activeTab === 'pending' ? pendingOrders : postedOrders;
   const currentExpenseList = activeTab === 'pending' ? pendingExpenses : postedExpenses;
   const currentFeedList = activeTab === 'pending' ? pendingFeeds : postedFeeds;
+  const currentPaymentList = activeTab === 'pending' ? pendingInstallmentPayments : postedInstallmentPayments;
+
+  const filteredInstallmentPayments = currentPaymentList.filter(p => {
+    if (!searchTerm.trim()) return true;
+    const term = searchTerm.toLowerCase();
+    return (
+      String(p.id).includes(term) ||
+      String(p.orderId).includes(term) ||
+      (p.ClientName || '').toLowerCase().includes(term) ||
+      (p.contractNumber || '').toLowerCase().includes(term) ||
+      (p.notes || '').toLowerCase().includes(term) ||
+      (p.daftraJournalId || '').toLowerCase().includes(term)
+    );
+  });
 
   const filteredFeeds = currentFeedList.filter(f => {
     if (!searchTerm.trim()) return true;
@@ -1585,14 +2628,19 @@ export default function AccountingReviewPage() {
   });
 
   const filteredOrders = currentList.filter(order => {
+    if (orderGenderFilter === 'male' && !order.isMaleOrder) return false;
+    if (orderGenderFilter === 'female' && order.isMaleOrder) return false;
     if (!searchTerm.trim()) return true;
     const term = searchTerm.toLowerCase();
     const idMatch = String(order.id).includes(term);
     const clientMatch = (order.ClientName || '').toLowerCase().includes(term);
+    const workerMatch = (order.workerName || '').toLowerCase().includes(term);
     const officeMatch = (order.officeName || '').toLowerCase().includes(term);
-    const daftraIdMatch = String(order.daftraJournalId || '').toLowerCase().includes(term);
+    const daftraIdMatch =
+      String(order.daftraJournalId || '').toLowerCase().includes(term) ||
+      String(order.secondDaftraJournalId || '').toLowerCase().includes(term);
     const contractMatch = order.arrivals?.some((a: any) => (a.InternalmusanedContract || '').includes(term));
-    return idMatch || clientMatch || officeMatch || contractMatch || daftraIdMatch;
+    return idMatch || clientMatch || workerMatch || officeMatch || contractMatch || daftraIdMatch;
   });
 
   const totalGross = currentList.reduce((sum, o) => sum + (parseFloat(o.Total) || 0), 0);
@@ -1602,20 +2650,37 @@ export default function AccountingReviewPage() {
   // Reset pagination on tab or search change
   useEffect(() => {
     setCurrentPage(1);
-  }, [activeTab, subTab, searchTerm]);
+  }, [activeTab, subTab, searchTerm, orderGenderFilter]);
+
+  const combinedContractItems = useMemo(() => {
+    const orderItems = filteredOrders.map((o) => ({
+      itemType: 'order' as const,
+      sortDate: new Date(o.createdAt || 0).getTime(),
+      data: o,
+    }));
+    const paymentItems =
+      orderGenderFilter === 'male'
+        ? []
+        : filteredInstallmentPayments.map((p) => ({
+            itemType: 'payment' as const,
+            sortDate: new Date(p.createdAt || 0).getTime(),
+            data: p,
+          }));
+    return [...orderItems, ...paymentItems].sort((a, b) => b.sortDate - a.sortDate);
+  }, [filteredOrders, filteredInstallmentPayments, orderGenderFilter]);
 
   const totalCount =
     subTab === 'contracts'
-      ? filteredOrders.length
+      ? combinedContractItems.length
       : subTab === 'expenses'
       ? filteredExpenses.length
       : filteredFeeds.length;
   const paginatedFeeds = filteredFeeds.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
-  const paginatedOrders = useMemo(() => {
+  const paginatedContractItems = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
-    return filteredOrders.slice(start, start + pageSize);
-  }, [filteredOrders, currentPage, pageSize]);
+    return combinedContractItems.slice(start, start + pageSize);
+  }, [combinedContractItems, currentPage, pageSize]);
   const paginatedExpenses = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
     return filteredExpenses.slice(start, start + pageSize);
@@ -1697,8 +2762,8 @@ export default function AccountingReviewPage() {
       )}
 
       <Layout>
-        <div className="flex flex-col min-h-screen">
-          <main className="flex-1 p-4 md:p-8 max-w-7xl mx-auto w-full">
+        <div className="flex flex-col min-h-screen w-full">
+          <main className="flex-1 p-4 md:p-6 w-full max-w-none">
             
             {/* Page Header */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
@@ -1801,7 +2866,7 @@ export default function AccountingReviewPage() {
                     ? 'bg-[#1A4D4F] text-white shadow-sm'
                     : 'bg-gray-100 text-gray-600 group-hover:bg-gray-200'
                 }`}>
-                  {pendingOrders.length + pendingExpenses.length}
+                  {pendingOrders.length + pendingExpenses.length + pendingInstallmentPayments.length}
                 </span>
               </button>
 
@@ -1822,7 +2887,7 @@ export default function AccountingReviewPage() {
                     ? 'bg-emerald-600 text-white shadow-sm'
                     : 'bg-emerald-100 text-emerald-700 group-hover:bg-emerald-200'
                 }`}>
-                  {postedOrders.length + postedExpenses.length}
+                  {postedOrders.length + postedExpenses.length + postedInstallmentPayments.length}
                 </span>
               </button>
             </div>
@@ -1842,7 +2907,9 @@ export default function AccountingReviewPage() {
                 <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
                   subTab === 'contracts' ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-700'
                 }`}>
-                  {activeTab === 'pending' ? pendingOrders.length : postedOrders.length}
+                  {activeTab === 'pending'
+                    ? pendingOrders.length + pendingInstallmentPayments.length
+                    : postedOrders.length + postedInstallmentPayments.length}
                 </span>
               </button>
 
@@ -1908,7 +2975,7 @@ export default function AccountingReviewPage() {
                   <span>{subTab === 'contracts' ? 'عدد العقود المعروضة:' : 'عدد المصروفات المعروضة:'}</span>
                   <span className="font-bold text-gray-900 px-2 py-1 bg-white rounded-lg border border-gray-200 shadow-2xs">
                     {subTab === 'contracts'
-                      ? `${paginatedOrders.length} من ${totalCount}`
+                      ? `${paginatedContractItems.length} من ${totalCount}`
                       : `${paginatedExpenses.length} من ${totalCount}`}
                   </span>
                 </div>
@@ -2228,7 +3295,7 @@ export default function AccountingReviewPage() {
                   <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-teal-700"></div>
                   <span className="text-sm font-medium">جاري تحميل البيانات...</span>
                 </div>
-              ) : filteredOrders.length === 0 ? (
+              ) : combinedContractItems.length === 0 ? (
                 <div className="p-12 text-center text-gray-500 flex flex-col items-center justify-center gap-2">
                   <div className="w-12 h-12 rounded-full bg-gray-100 flex items-center justify-center text-gray-400">
                     <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -2249,6 +3316,78 @@ export default function AccountingReviewPage() {
                       <tr className="bg-gray-50/80 text-gray-700 text-xs font-bold uppercase tracking-wider border-b border-gray-200">
                         <th className="p-4 w-24">رقم العقد</th>
                         <th className="p-4">العميل</th>
+                        <th className="p-4 relative">
+                          <div className="inline-flex items-center gap-1.5">
+                            <span>العامل / العاملة</span>
+                            <div className="relative">
+                              <button
+                                type="button"
+                                onClick={() => setShowGenderFilterMenu((prev) => !prev)}
+                                title="تصفية حسب الجنس"
+                                className={`p-1.5 rounded-lg transition cursor-pointer ${
+                                  orderGenderFilter !== 'all'
+                                    ? 'bg-teal-100 text-teal-800 border border-teal-300'
+                                    : 'text-gray-600 hover:text-gray-900 hover:bg-gray-200/80'
+                                }`}
+                              >
+                                <svg className="w-4 h-4" fill={orderGenderFilter !== 'all' ? 'currentColor' : 'none'} stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
+                                </svg>
+                              </button>
+                              {showGenderFilterMenu && (
+                                <div className="absolute right-0 mt-1.5 w-36 bg-white rounded-xl shadow-xl border border-gray-200 py-1.5 z-30 normal-case font-normal">
+                                  {[
+                                    { id: 'all' as const, label: 'الكل', icon: null },
+                                    {
+                                      id: 'female' as const,
+                                      label: 'نسائي',
+                                      icon: (
+                                        <svg className="w-4 h-4 text-rose-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+                                          <circle cx="12" cy="9" r="5" />
+                                          <path d="M12 14v7" />
+                                          <path d="M9 18h6" />
+                                        </svg>
+                                      ),
+                                    },
+                                    {
+                                      id: 'male' as const,
+                                      label: 'رجالي',
+                                      icon: (
+                                        <svg className="w-4 h-4 text-blue-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+                                          <circle cx="10" cy="14" r="5" />
+                                          <path d="M19 5l-5.4 5.4" />
+                                          <path d="M15 5h4v4" />
+                                        </svg>
+                                      ),
+                                    },
+                                  ].map((opt) => (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setOrderGenderFilter(opt.id);
+                                        setShowGenderFilterMenu(false);
+                                      }}
+                                      className={`w-full text-right px-3 py-2 text-xs font-bold flex items-center justify-between hover:bg-teal-50 transition cursor-pointer ${
+                                        orderGenderFilter === opt.id ? 'text-teal-800 bg-teal-50/80' : 'text-gray-700'
+                                      }`}
+                                    >
+                                      <span className="inline-flex items-center gap-2">
+                                        <span>{opt.label}</span>
+                                        {opt.icon}
+                                      </span>
+                                      {orderGenderFilter === opt.id && (
+                                        <svg className="w-3.5 h-3.5 text-teal-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                                        </svg>
+                                      )}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </th>
                         {activeTab === 'posted' ? (
                           <>
                             <th className="p-4 text-center">رقم القيد بدفترة</th>
@@ -2265,12 +3404,119 @@ export default function AccountingReviewPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 text-sm">
-                      {paginatedOrders.map((order) => (
+                      {paginatedContractItems.map((item) => {
+                        if (item.itemType === 'payment') {
+                          const p = item.data;
+                          return (
+                            <tr key={`pay-${p.id}`} className="hover:bg-teal-50/30 transition duration-150">
+                              <td className="p-4 font-mono font-bold text-gray-900">
+                                <span className="px-2 py-1 bg-gray-100 rounded-lg text-xs">
+                                  #{p.contractNumber || p.orderId}
+                                </span>
+                                <div className="font-sans text-[11px] font-semibold text-gray-800 mt-1 whitespace-nowrap">
+                                  سداد الدفعة {p.installmentNumber} (القيد 5)
+                                </div>
+                              </td>
+                              <td className="p-4">
+                                <div className="font-bold text-gray-900">{p.ClientName || '-'}</div>
+                                {p.officeName && (
+                                  <div className="text-[11px] text-gray-500 mt-0.5 flex items-center gap-1">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-teal-500 inline-block"></span>
+                                    <span>{p.officeName}</span>
+                                  </div>
+                                )}
+                              </td>
+                              <td className="p-4">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-semibold text-gray-800 text-xs sm:text-sm">
+                                    {p.workerName || 'غير محدد'}
+                                  </span>
+                                  <span title="أنثى (دفعة عقد)" className="inline-flex items-center text-rose-600 shrink-0">
+                                    <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                                      <circle cx="12" cy="9" r="5" />
+                                      <path d="M12 14v7" />
+                                      <path d="M9 18h6" />
+                                    </svg>
+                                  </span>
+                                </div>
+                              </td>
+                              {activeTab === 'posted' ? (
+                                <>
+                                  <td className="p-4 text-center">
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-mono font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                      #{p.daftraJournalId || 'مرحل'}
+                                    </span>
+                                  </td>
+                                  <td className="p-4 text-center text-xs font-mono font-bold text-gray-700" dir="ltr">
+                                    {p.journalPostedAt ? (() => {
+                                      const d = new Date(p.journalPostedAt);
+                                      return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+                                    })() : '-'}
+                                  </td>
+                                </>
+                              ) : (
+                                <td className="p-4 text-right">
+                                  <div className="text-[11px] text-gray-400 font-medium">سداد دفعة عقد</div>
+                                  <div className="text-xs font-bold text-teal-800 mt-0.5 truncate max-w-[180px]" title={p.notes}>
+                                    {p.notes || `الدفعة ${p.installmentNumber}`}
+                                  </div>
+                                </td>
+                              )}
+                              <td className="p-4 text-center font-mono text-gray-300">-</td>
+                              <td className="p-4 text-center font-mono text-gray-300">-</td>
+                              <td className="p-4 text-center font-mono font-extrabold text-gray-900">
+                                <span>{Number(p.amount || 0).toLocaleString()} <span className="text-[11px] text-gray-400 font-sans">ر.س</span></span>
+                              </td>
+                              <td className="p-4 text-center">
+                                {p.transferReceipt ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPreviewFileUrl(p.transferReceipt);
+                                      setPreviewFileName(`إيصال الحوالة - الدفعة ${p.installmentNumber}`);
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 transition shadow-2xs active:scale-95 cursor-pointer"
+                                  >
+                                    <span>معاينة الإيصال</span>
+                                  </button>
+                                ) : (
+                                  <span className="text-gray-400 text-xs font-medium">لا يوجد ملف</span>
+                                )}
+                              </td>
+                              <td className="p-4 text-center">
+                                {p.isJournalPosted ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openInstallmentPaymentModal(p)}
+                                    className="inline-flex items-center justify-center gap-1.5 w-full max-w-[170px] mx-auto px-3.5 py-2 text-xs font-bold rounded-xl text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition shadow-2xs active:scale-95 cursor-pointer"
+                                  >
+                                    <span>معاينة القيد المرحل</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => openInstallmentPaymentModal(p)}
+                                    className="inline-flex items-center justify-center gap-1.5 w-full max-w-[170px] mx-auto px-3.5 py-2 text-xs font-bold rounded-xl text-white bg-[#1A4D4F] hover:bg-[#164044] transition shadow-2xs active:scale-95 cursor-pointer"
+                                  >
+                                    <span>مراجعة القيد للترحيل</span>
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        }
+                        const order = item.data;
+                        return (
                         <tr key={order.id} className="hover:bg-teal-50/30 transition duration-150">
                           <td className="p-4 font-mono font-bold text-gray-900">
                             <span className="px-2 py-1 bg-gray-100 rounded-lg text-xs">
                               #{order.arrivals?.[0]?.InternalmusanedContract?.trim() || order.id}
                             </span>
+                            {order.isInstallmentFemaleOrder && (
+                              <div className="font-sans text-[11px] font-semibold text-gray-800 mt-1 whitespace-nowrap">
+                                عقد متعدد الدفعات
+                              </div>
+                            )}
                           </td>
                           <td className="p-4">
                             <div className="font-bold text-gray-900">{order.ClientName || '-'}</div>
@@ -2280,16 +3526,85 @@ export default function AccountingReviewPage() {
                                 <span>{order.officeName}</span>
                               </div>
                             )}
+                            {activeTab === 'pending' && order.isMaleOrder && (order.isJournalPosted || order.isSecondJournalPosted) && (
+                              <div className="mt-1 mr-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                                مرحل جزئياً (1/2)
+                              </div>
+                            )}
+                            {activeTab === 'pending' &&
+                              order.isInstallmentFemaleOrder &&
+                              (order.isJournalPosted || order.isSecondJournalPosted || order.isThirdJournalPosted || order.isFourthJournalPosted) && (
+                                <div className="mt-1 mr-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                                  مرحل جزئياً (
+                                  {[
+                                    order.isJournalPosted,
+                                    order.isSecondJournalPosted,
+                                    order.isThirdJournalPosted,
+                                    order.isFourthJournalPosted,
+                                  ].filter(Boolean).length}
+                                  /{Number(order.PromissoryNoteAmount || 0) > 0 ? 4 : 3})
+                                </div>
+                              )}
+                          </td>
+                          <td className="p-4">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-semibold text-gray-800 text-xs sm:text-sm">
+                                {order.workerName || 'غير محدد'}
+                              </span>
+                              {order.isMaleOrder ? (
+                                <span title="ذكر (عقد رجالي - قيدان)" className="inline-flex items-center text-blue-600 shrink-0">
+                                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                                    <circle cx="10" cy="14" r="5" />
+                                    <path d="M19 5l-5.4 5.4" />
+                                    <path d="M15 5h4v4" />
+                                  </svg>
+                                </span>
+                              ) : (
+                                <span title="أنثى (عقد نسائي)" className="inline-flex items-center text-rose-600 shrink-0">
+                                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                                    <circle cx="12" cy="9" r="5" />
+                                    <path d="M12 14v7" />
+                                    <path d="M9 18h6" />
+                                  </svg>
+                                </span>
+                              )}
+                            </div>
                           </td>
                           {activeTab === 'posted' ? (
                             <>
                               <td className="p-4 text-center">
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-mono font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                  <svg className="w-3 h-3 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                                  </svg>
-                                  #{order.daftraJournalId || 'مرحل'}
-                                </span>
+                                <div className="flex flex-col items-center gap-1">
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-mono font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                    <svg className="w-3 h-3 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                                    </svg>
+                                    #{order.daftraJournalId || 'مرحل'}
+                                  </span>
+                                  {order.isMaleOrder && order.secondDaftraJournalId && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-blue-50 text-blue-800 border border-blue-200">
+                                      قيد 2: #{order.secondDaftraJournalId}
+                                    </span>
+                                  )}
+                                  {order.isInstallmentFemaleOrder && (
+                                    <>
+                                      {order.secondDaftraJournalId && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-purple-50 text-purple-800 border border-purple-200">
+                                          قيد 2: #{order.secondDaftraJournalId}
+                                        </span>
+                                      )}
+                                      {order.thirdDaftraJournalId && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-purple-50 text-purple-800 border border-purple-200">
+                                          قيد 3: #{order.thirdDaftraJournalId}
+                                        </span>
+                                      )}
+                                      {order.fourthDaftraJournalId && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-purple-50 text-purple-800 border border-purple-200">
+                                          قيد 4: #{order.fourthDaftraJournalId}
+                                        </span>
+                                      )}
+                                    </>
+                                  )}
+                                </div>
                               </td>
                               <td className="p-4 text-center text-xs font-mono font-bold text-gray-700" dir="ltr">
                                 {order.journalPostedAt ? (() => {
@@ -2397,7 +3712,8 @@ export default function AccountingReviewPage() {
                             )}
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -2406,7 +3722,7 @@ export default function AccountingReviewPage() {
               )}
 
               {/* Comprehensive Pagination & Footer Toolbar */}
-              {((subTab === 'contracts' && !loadingOrders && filteredOrders.length > 0) ||
+              {((subTab === 'contracts' && !loadingOrders && combinedContractItems.length > 0) ||
                 (subTab === 'expenses' && !loadingExpenses && filteredExpenses.length > 0)) && (
                 <div className="flex flex-col md:flex-row items-center justify-between gap-3 p-3.5 bg-gray-50/70 border-t border-gray-200 text-xs text-gray-700 select-none">
                   {/* Record count info & Page size selector */}
@@ -2564,11 +3880,11 @@ export default function AccountingReviewPage() {
         </div>
 
         {isModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-sm overflow-y-auto" dir="rtl">
-            <div className="rounded-3xl bg-white shadow-2xl border border-gray-100 max-w-6xl w-[96vw] my-auto overflow-hidden flex flex-col transition-all">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-sm" dir="rtl">
+            <div className="rounded-2xl bg-white shadow-2xl border border-gray-100 max-w-[96vw] xl:max-w-7xl w-full max-h-[94vh] overflow-hidden flex flex-col transition-all">
               
               {/* Modal Header */}
-              <div className="px-6 py-5 bg-gradient-to-r from-gray-50 via-teal-50/20 to-white border-b border-gray-200 flex items-center justify-between flex-wrap gap-3">
+              <div className="px-5 py-3 bg-gradient-to-r from-gray-50 via-teal-50/20 to-white border-b border-gray-200 flex items-center justify-between flex-wrap gap-2 shrink-0">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-[#1A4D4F] text-white flex items-center justify-center shadow-sm">
                     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -2596,21 +3912,46 @@ export default function AccountingReviewPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  {selectedOrder?.contract && (
-                    <button
-                      onClick={() => {
-                        setPreviewFileUrl(selectedOrder.contract);
-                        setPreviewFileName(`عقد العميل ${selectedOrder.ClientName || selectedOrder.id}`);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 transition shadow-2xs active:scale-95"
-                    >
-                      <svg className="w-4 h-4 text-teal-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                      </svg>
-                      <span>معاينة ملف العقد</span>
-                    </button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {selectedOrder?.isInstallmentFemaleOrder ? (
+                    (() => {
+                      const activeHeaderEntry =
+                        installmentEntries.find((e) => e.step === installmentModalStep) || installmentEntries[0];
+                      if (!activeHeaderEntry || activeHeaderEntry.attachmentUrls.length === 0) return null;
+                      return activeHeaderEntry.attachmentUrls.map((url, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            setPreviewFileUrl(url);
+                            setPreviewFileName(activeHeaderEntry.attachmentLabels[idx] || `مرفق ${idx + 1}`);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 transition shadow-2xs active:scale-95 cursor-pointer"
+                        >
+                          <svg className="w-4 h-4 text-teal-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                          </svg>
+                          <span>{activeHeaderEntry.attachmentLabels[idx] || `معاينة المرفق ${idx + 1}`}</span>
+                        </button>
+                      ));
+                    })()
+                  ) : (
+                    selectedOrder?.contract && (
+                      <button
+                        onClick={() => {
+                          setPreviewFileUrl(selectedOrder.contract);
+                          setPreviewFileName(`عقد العميل ${selectedOrder.ClientName || selectedOrder.id}`);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 transition shadow-2xs active:scale-95"
+                      >
+                        <svg className="w-4 h-4 text-teal-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                        </svg>
+                        <span>معاينة ملف العقد</span>
+                      </button>
+                    )
                   )}
                   <button
                     onClick={() => setIsModalOpen(false)}
@@ -2625,18 +3966,338 @@ export default function AccountingReviewPage() {
               </div>
 
               {/* Modal Body */}
-              <div className="p-6 overflow-y-auto max-h-[calc(85vh-140px)] flex flex-col gap-5">
+              <div className="p-6 overflow-y-auto flex-1 min-h-0 flex flex-col gap-5">
                 
-                {/* Notice if already posted */}
-                {selectedOrder?.isJournalPosted && (
-                  <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-center gap-3 text-emerald-900 font-bold text-sm">
+                {/* Multi-Step Stepper for Installment Female Contracts (4 Steps) */}
+                {selectedOrder?.isInstallmentFemaleOrder ? (
+                  (() => {
+                    const activeEntry =
+                      installmentEntries.find((e) => e.step === installmentModalStep) || installmentEntries[0];
+                    if (!activeEntry) return null;
+                    const activeStepPosted = isInstallmentStepPosted(selectedOrder, activeEntry.step);
+                    const activeStepJournalId = getInstallmentStepJournalId(selectedOrder, activeEntry.step);
+                    const totalDebit = activeEntry.lines.reduce((s, l) => s + (parseFloat(String(l.debit)) || 0), 0);
+                    const totalCredit = activeEntry.lines.reduce((s, l) => s + (parseFloat(String(l.credit)) || 0), 0);
+                    const isBalanced = Math.abs(totalDebit - totalCredit) <= 0.05;
+
+                    return (
+                      <>
+                        <div className="shrink-0 grid grid-cols-2 lg:grid-cols-4 gap-2 bg-gray-100/80 p-1.5 rounded-2xl border border-gray-200">
+                          {installmentEntries.map((s) => {
+                            const isActive = installmentModalStep === s.step;
+                            const isPosted = isInstallmentStepPosted(selectedOrder, s.step);
+                            const jId = getInstallmentStepJournalId(selectedOrder, s.step);
+                            return (
+                              <button
+                                key={s.step}
+                                type="button"
+                                onClick={() => setInstallmentModalStep(s.step)}
+                                className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                                  isActive
+                                    ? 'bg-[#1A4D4F] text-white shadow-sm'
+                                    : 'bg-white text-gray-700 hover:bg-gray-50 border border-gray-200'
+                                }`}
+                              >
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span
+                                    className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[11px] font-extrabold shrink-0 ${
+                                      isActive ? 'bg-white text-[#1A4D4F]' : 'bg-gray-200 text-gray-700'
+                                    }`}
+                                  >
+                                    {s.step}
+                                  </span>
+                                  <span className="truncate">{s.title}</span>
+                                </div>
+                                {isPosted && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                                      isActive
+                                        ? 'bg-emerald-400/20 text-emerald-100 border border-emerald-300/40'
+                                        : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                    }`}
+                                  >
+                                    ✓ {jId ? `#${jId}` : 'مرحل'}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {activeStepPosted && (
+                          <div className="shrink-0 bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-center gap-3 text-emerald-900 font-bold text-sm">
+                            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                              </svg>
+                            </div>
+                            <div>
+                              <p className="text-emerald-800 text-base">تم ترحيل القيد {activeEntry.step} مسبقاً إلى دفترة ERP بنجاح</p>
+                              <p className="text-xs text-emerald-600 font-normal mt-0.5">
+                                رقم القيد بدفترة: <strong className="font-mono text-emerald-900">#{activeStepJournalId || '-'}</strong>
+                              </p>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Classic Date / Currency / Description Card */}
+                        <div className="shrink-0 bg-gray-50/80 rounded-2xl p-4 sm:p-5 border border-gray-200 grid grid-cols-1 lg:grid-cols-12 gap-4">
+                          <div className="lg:col-span-5 flex flex-col gap-3">
+                            <div>
+                              <label className="block text-xs font-bold text-gray-700 mb-1.5">تاريخ القيد</label>
+                              <div
+                                onClick={(e) => {
+                                  const input = e.currentTarget.querySelector('input[type="date"]');
+                                  if (input) { try { (input as any).showPicker?.(); } catch {} }
+                                }}
+                                className="relative w-full px-3.5 py-2.5 border border-gray-300 rounded-xl bg-white text-sm text-gray-800 font-medium flex items-center justify-between cursor-pointer select-none focus-within:ring-2 focus-within:ring-teal-600 focus-within:border-transparent transition shadow-2xs"
+                              >
+                                <span dir="ltr" className="font-mono tracking-wide pointer-events-none">
+                                  {activeEntry.date ? (() => {
+                                    const parts = activeEntry.date.split('-');
+                                    return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : activeEntry.date;
+                                  })() : 'DD/MM/YYYY'}
+                                </span>
+                                <svg className="w-4 h-4 text-gray-500 shrink-0 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                                </svg>
+                                <input
+                                  type="date"
+                                  lang="en"
+                                  value={activeEntry.date}
+                                  onClick={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch {} }}
+                                  onChange={(e) => updateInstallmentEntryField(activeEntry.step, 'date', e.target.value)}
+                                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                                />
+                              </div>
+                            </div>
+                            <div>
+                              <label className="block text-xs font-bold text-gray-700 mb-1.5">عملة القيد</label>
+                              <div className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl bg-gray-100/70 text-sm font-semibold text-gray-700 flex items-center justify-between">
+                                <span>ريال سعودي (SAR)</span>
+                                <span className="text-xs px-2 py-0.5 rounded bg-white border border-gray-200 font-mono text-gray-500">SAR</span>
+                              </div>
+                            </div>
+                          </div>
+                          <div className="lg:col-span-7 flex flex-col">
+                            <label className="block text-xs font-bold text-gray-700 mb-1.5">الوصف العام للقيد</label>
+                            <textarea
+                              rows={3}
+                              value={activeEntry.notes}
+                              onChange={(e) => updateInstallmentEntryField(activeEntry.step, 'notes', e.target.value)}
+                              placeholder="أدخل وصف أو ملاحظات القيد المحاسبي..."
+                              className="w-full flex-1 p-3 border border-gray-300 rounded-xl bg-white text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-transparent transition shadow-2xs resize-none"
+                            ></textarea>
+                          </div>
+                        </div>
+
+                        {/* Classic Journal Table */}
+                        <div className="shrink-0 rounded-2xl border border-gray-200 overflow-hidden shadow-2xs bg-white">
+                          <div className="overflow-x-visible">
+                            <table className="w-full text-right border-collapse">
+                              <thead>
+                                <tr className="bg-gray-50/90 text-gray-700 text-xs font-bold uppercase tracking-wider border-b border-gray-200">
+                                  <th className="p-3.5 w-[28%]">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span>اسم الحساب <span className="text-red-500">*</span></span>
+                                      {!activeEntry.lines.find((l) => l.type.includes('client'))?.account_id && (
+                                        <button
+                                          type="button"
+                                          onClick={() => openCreateAccountModal()}
+                                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-lg bg-teal-50 text-teal-800 border border-teal-300 hover:bg-teal-100 transition shadow-2xs"
+                                        >
+                                          <span className="text-sm leading-none">+</span>
+                                          <span>إنشاء حساب العميل</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  </th>
+                                  <th className="p-3.5 w-[24%]">الوصف والبيان</th>
+                                  <th className="p-3.5 w-[28%]">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span>مركز التكلفة</span>
+                                      {!activeEntry.lines[0]?.cost_center_id && (
+                                        <button
+                                          type="button"
+                                          onClick={() => openCreateCostCenterModal()}
+                                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-lg bg-teal-50 text-teal-800 border border-teal-300 hover:bg-teal-100 transition shadow-2xs"
+                                        >
+                                          <span className="text-sm leading-none">+</span>
+                                          <span>إنشاء مركز التكلفة</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  </th>
+                                  <th className="p-3.5 w-[10%] text-center">مدين <span className="text-red-500">*</span></th>
+                                  <th className="p-3.5 w-[10%] text-center">دائن <span className="text-red-500">*</span></th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-gray-100 text-sm">
+                                {activeEntry.lines.map((line) => (
+                                  <tr key={line.id} className="hover:bg-teal-50/20 transition">
+                                    <td className="p-3 align-middle">
+                                      <Select
+                                        options={accountOptions}
+                                        value={accountOptions.find((opt: any) => String(opt.value) === String(line.account_id)) || null}
+                                        onChange={(opt: any) => updateInstallmentLine(activeEntry.step, line.id, 'account_id', opt?.value || '')}
+                                        placeholder="اختر الحساب..."
+                                        isSearchable
+                                        menuPortalTarget={typeof document !== 'undefined' ? document.body : null}
+                                        styles={{
+                                          control: (base: any) => ({ ...base, minHeight: '48px', borderRadius: '0.75rem', borderColor: '#d1d5db' }),
+                                          menuPortal: (base: any) => ({ ...base, zIndex: 9999 }),
+                                        }}
+                                      />
+                                    </td>
+                                    <td className="p-3 align-middle">
+                                      <textarea
+                                        rows={2}
+                                        value={line.notes}
+                                        onChange={(e) => updateInstallmentLine(activeEntry.step, line.id, 'notes', e.target.value)}
+                                        className="w-full h-[48px] px-3 py-1.5 border border-gray-300 rounded-xl text-xs leading-snug bg-white focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-transparent resize-none"
+                                      />
+                                    </td>
+                                    <td className="p-3 align-middle">
+                                      <Select
+                                        options={costCenterOptions}
+                                        value={costCenterOptions.find((opt: any) => String(opt.value) === String(line.cost_center_id)) || null}
+                                        onChange={(opt: any) => updateInstallmentLine(activeEntry.step, line.id, 'cost_center_id', opt?.value || '')}
+                                        placeholder="مركز التكلفة..."
+                                        isSearchable
+                                        isClearable
+                                        menuPortalTarget={typeof document !== 'undefined' ? document.body : null}
+                                        styles={{
+                                          control: (base: any) => ({ ...base, minHeight: '48px', borderRadius: '0.75rem', borderColor: '#d1d5db' }),
+                                          menuPortal: (base: any) => ({ ...base, zIndex: 9999 }),
+                                        }}
+                                      />
+                                    </td>
+                                    <td className="p-3 align-middle text-center">
+                                      <input
+                                        type="text"
+                                        inputMode="decimal"
+                                        dir="ltr"
+                                        value={line.debit}
+                                        onChange={(e) => updateInstallmentLine(activeEntry.step, line.id, 'debit', cleanAmountInput(e.target.value))}
+                                        className="w-full h-[48px] px-2.5 border border-gray-300 rounded-xl text-center font-mono text-sm font-bold text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+                                      />
+                                    </td>
+                                    <td className="p-3 align-middle text-center">
+                                      <input
+                                        type="text"
+                                        inputMode="decimal"
+                                        dir="ltr"
+                                        value={line.credit}
+                                        onChange={(e) => updateInstallmentLine(activeEntry.step, line.id, 'credit', cleanAmountInput(e.target.value))}
+                                        className="w-full h-[48px] px-2.5 border border-gray-300 rounded-xl text-center font-mono text-sm font-bold text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+                                      />
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                              <tfoot className="bg-gray-50/90 border-t-2 border-gray-200">
+                                <tr>
+                                  <td colSpan={3} className="p-3.5 text-left font-bold text-gray-700">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-xs text-gray-500 font-medium">إجمالي القيد {activeEntry.step}</span>
+                                      <span
+                                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold"
+                                        style={isBalanced ? {
+                                          backgroundColor: '#ECFDF5',
+                                          color: '#065F46',
+                                          border: '1.5px solid #6EE7B7'
+                                        } : {
+                                          backgroundColor: '#FEF2F2',
+                                          color: '#B91C1C',
+                                          border: '1.5px solid #FCA5A5'
+                                        }}
+                                      >
+                                        {isBalanced ? `✓ القيد متزن (0.00 ر.س)` : `يوجد فرق: ${Math.abs(totalDebit - totalCredit).toFixed(2)} ر.س`}
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td className="p-3.5 text-center font-mono text-base font-extrabold text-gray-900 border-l border-gray-200">
+                                    {totalDebit.toFixed(2)}
+                                  </td>
+                                  <td className="p-3.5 text-center font-mono text-base font-extrabold text-gray-900">
+                                    {totalCredit.toFixed(2)}
+                                  </td>
+                                </tr>
+                              </tfoot>
+                            </table>
+                          </div>
+                        </div>
+                      </>
+                    );
+                  })()
+                ) : (
+                <>
+                {/* Multi-Step Stepper for Male Contracts */}
+                {selectedOrder?.isMaleOrder && (
+                  <div className="shrink-0 grid grid-cols-2 gap-3 bg-gray-100/80 p-1.5 rounded-2xl border border-gray-200">
+                    {[
+                      {
+                        step: 1 as const,
+                        title: 'الخطوة 1: قيد الإيراد والعميل',
+                        posted: Boolean(selectedOrder?.isJournalPosted),
+                        journalId: selectedOrder?.daftraJournalId,
+                      },
+                      {
+                        step: 2 as const,
+                        title: 'الخطوة 2: تسوية المكتب الخارجي (2950 ر.س)',
+                        posted: Boolean(selectedOrder?.isSecondJournalPosted),
+                        journalId: selectedOrder?.secondDaftraJournalId,
+                      },
+                    ].map((s) => {
+                      const isActive = maleModalStep === s.step;
+                      return (
+                        <button
+                          key={s.step}
+                          type="button"
+                          onClick={() => setMaleModalStep(s.step)}
+                          className={`flex items-center justify-between gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                            isActive
+                              ? 'bg-[#1A4D4F] text-white shadow-sm'
+                              : 'bg-white text-gray-700 hover:bg-gray-50 border border-gray-200'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-extrabold ${
+                                isActive ? 'bg-white text-[#1A4D4F]' : 'bg-gray-200 text-gray-700'
+                              }`}
+                            >
+                              {s.step}
+                            </span>
+                            <span>{s.title}</span>
+                          </div>
+                          {s.posted && (
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                isActive
+                                  ? 'bg-emerald-400/20 text-emerald-100 border border-emerald-300/40'
+                                  : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                              }`}
+                            >
+                              ✓ مرحل #{s.journalId || ''}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Notice if current step is already posted */}
+                {(!selectedOrder?.isMaleOrder || maleModalStep === 1) && selectedOrder?.isJournalPosted && (
+                  <div className="shrink-0 bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-center gap-3 text-emerald-900 font-bold text-sm">
                     <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
                       <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
                       </svg>
                     </div>
                     <div>
-                      <p className="text-emerald-800 text-base">تم ترحيل هذا القيد مسبقاً إلى دفترة ERP بنجاح</p>
+                      <p className="text-emerald-800 text-base">تم ترحيل القيد الأول مسبقاً إلى دفترة ERP بنجاح</p>
                       <p className="text-xs text-emerald-600 font-normal mt-0.5">
                         رقم القيد بدفترة: <strong className="font-mono text-emerald-900">#{selectedOrder.daftraJournalId || '-'}</strong>
                         {selectedOrder.journalPostedAt && ` • تاريخ الترحيل: ${new Date(selectedOrder.journalPostedAt).toLocaleDateString('ar-SA')}`}
@@ -2645,52 +4306,78 @@ export default function AccountingReviewPage() {
                   </div>
                 )}
 
-                {/* Top Section: Date, Currency & Description */}
-                <div className="bg-gray-50/80 rounded-2xl p-4 sm:p-5 border border-gray-200 grid grid-cols-1 lg:grid-cols-12 gap-4">
-                  {/* Right Column: Date & Currency */}
-                  <div className="lg:col-span-5 flex flex-col gap-3">
+                {selectedOrder?.isMaleOrder && maleModalStep === 2 && selectedOrder?.isSecondJournalPosted && (
+                  <div className="shrink-0 bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-center gap-3 text-emerald-900 font-bold text-sm">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                      </svg>
+                    </div>
                     <div>
-                      <label className="block text-xs font-bold text-gray-700 mb-1.5">
-                        تاريخ القيد
-                      </label>
-                      <div className="relative">
-                        <input 
-                          type="date" 
-                          value={journalEntry.date}
-                          onChange={(e) => setJournalEntry({...journalEntry, date: e.target.value})}
-                          className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl bg-white text-sm text-gray-800 font-medium focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-transparent transition shadow-2xs" 
-                        />
+                      <p className="text-emerald-800 text-base">تم ترحيل القيد الثاني مسبقاً إلى دفترة ERP بنجاح</p>
+                      <p className="text-xs text-emerald-600 font-normal mt-0.5">
+                        رقم القيد بدفترة: <strong className="font-mono text-emerald-900">#{selectedOrder.secondDaftraJournalId || '-'}</strong>
+                        {selectedOrder.secondJournalPostedAt && ` • تاريخ الترحيل: ${new Date(selectedOrder.secondJournalPostedAt).toLocaleDateString('ar-SA')}`}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {(!selectedOrder?.isMaleOrder || maleModalStep === 1) ? (
+                  <>
+                    {/* Top Section: Date, Currency & Description (Classic Layout) */}
+                    <div className="shrink-0 bg-gray-50/80 rounded-2xl p-4 sm:p-5 border border-gray-200 grid grid-cols-1 lg:grid-cols-12 gap-4">
+                      <div className="lg:col-span-5 flex flex-col gap-3">
+                        <div>
+                          <label className="block text-xs font-bold text-gray-700 mb-1.5">تاريخ القيد</label>
+                          <div
+                            onClick={(e) => {
+                              const input = e.currentTarget.querySelector('input[type="date"]');
+                              if (input) { try { (input as any).showPicker?.(); } catch {} }
+                            }}
+                            className="relative w-full px-3.5 py-2.5 border border-gray-300 rounded-xl bg-white text-sm text-gray-800 font-medium flex items-center justify-between cursor-pointer select-none focus-within:ring-2 focus-within:ring-teal-600 focus-within:border-transparent transition shadow-2xs"
+                          >
+                            <span dir="ltr" className="font-mono tracking-wide pointer-events-none">
+                              {journalEntry.date ? (() => {
+                                const parts = journalEntry.date.split('-');
+                                return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : journalEntry.date;
+                              })() : 'DD/MM/YYYY'}
+                            </span>
+                            <svg className="w-4 h-4 text-gray-500 shrink-0 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                            </svg>
+                            <input 
+                              type="date" 
+                              lang="en"
+                              value={journalEntry.date}
+                              onClick={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch {} }}
+                              onChange={(e) => setJournalEntry({...journalEntry, date: e.target.value})}
+                              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" 
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-700 mb-1.5">عملة القيد</label>
+                          <div className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl bg-gray-100/70 text-sm font-semibold text-gray-700 flex items-center justify-between">
+                            <span>ريال سعودي (SAR)</span>
+                            <span className="text-xs px-2 py-0.5 rounded bg-white border border-gray-200 font-mono text-gray-500">SAR</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="lg:col-span-7 flex flex-col">
+                        <label className="block text-xs font-bold text-gray-700 mb-1.5">الوصف العام للقيد</label>
+                        <textarea 
+                          rows={3} 
+                          value={journalEntry.notes}
+                          onChange={(e) => setJournalEntry({...journalEntry, notes: e.target.value})}
+                          placeholder="أدخل وصف أو ملاحظات القيد المحاسبي..."
+                          className="w-full flex-1 p-3 border border-gray-300 rounded-xl bg-white text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-transparent transition shadow-2xs resize-none" 
+                        ></textarea>
                       </div>
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-bold text-gray-700 mb-1.5">
-                        عملة القيد
-                      </label>
-                      <div className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl bg-gray-100/70 text-sm font-semibold text-gray-700 flex items-center justify-between">
-                        <span>ريال سعودي (SAR)</span>
-                        <span className="text-xs px-2 py-0.5 rounded bg-white border border-gray-200 font-mono text-gray-500">SAR</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Left Column: Description */}
-                  <div className="lg:col-span-7 flex flex-col">
-                    <label className="block text-xs font-bold text-gray-700 mb-1.5">
-                      الوصف العام للقيد
-                    </label>
-                    <textarea 
-                      rows={3} 
-                      value={journalEntry.notes}
-                      onChange={(e) => setJournalEntry({...journalEntry, notes: e.target.value})}
-                      placeholder="أدخل وصف أو ملاحظات القيد المحاسبي..."
-                      className="w-full flex-1 p-3 border border-gray-300 rounded-xl bg-white text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-transparent transition shadow-2xs resize-none" 
-                    ></textarea>
-                  </div>
-                </div>
-
-                {/* Journal Table */}
-                <div className="rounded-2xl border border-gray-200 overflow-hidden shadow-2xs bg-white">
+                    {/* Journal Table */}
+                <div className="shrink-0 rounded-2xl border border-gray-200 overflow-hidden shadow-2xs bg-white">
                   <div className="overflow-x-visible">
                     <table className="w-full text-right border-collapse">
                       <thead>
@@ -2748,9 +4435,9 @@ export default function AccountingReviewPage() {
                                   menuPortal: (base: any) => ({ ...base, zIndex: 9999 }),
                                   control: (base: any, state: any) => ({ 
                                     ...base, 
-                                    minHeight: '38px', 
+                                    minHeight: '48px', 
                                     backgroundColor: '#fff', 
-                                    borderRadius: '10px',
+                                    borderRadius: '12px',
                                     borderColor: state.isFocused ? '#1A4D4F' : '#E2E8F0',
                                     boxShadow: 'none',
                                     fontSize: '13px'
@@ -2761,16 +4448,16 @@ export default function AccountingReviewPage() {
                                 onChange={(selected: any) => updateLine(line.id, 'account_id', selected ? selected.value : '')}
                               />
                             </td>
-                            <td className="p-3 border-l border-gray-100">
-                              <input
-                                type="text"
+                            <td className="p-3 border-l border-gray-100 align-middle">
+                              <textarea
+                                rows={2}
                                 value={line.notes}
                                 onChange={(e) => updateLine(line.id, 'notes', e.target.value)}
-                                className="w-full px-3 py-2 border border-gray-200 rounded-xl bg-white text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-teal-600 focus:border-teal-600 transition"
+                                className="w-full h-[48px] px-3 py-1.5 border border-gray-200 rounded-xl bg-white text-xs leading-snug text-gray-800 focus:outline-none focus:ring-1 focus:ring-teal-600 focus:border-teal-600 transition resize-none"
                                 placeholder="الوصف والبيان"
                               />
                             </td>
-                            <td className="p-3 border-l border-gray-100">
+                            <td className="p-3 border-l border-gray-100 align-middle">
                               <Select
                                 isRtl={true}
                                 isSearchable={true}
@@ -2782,9 +4469,9 @@ export default function AccountingReviewPage() {
                                   menuPortal: (base: any) => ({ ...base, zIndex: 9999 }),
                                   control: (base: any, state: any) => ({ 
                                     ...base, 
-                                    minHeight: '38px', 
+                                    minHeight: '48px', 
                                     backgroundColor: '#fff', 
-                                    borderRadius: '10px',
+                                    borderRadius: '12px',
                                     borderColor: state.isFocused ? '#1A4D4F' : '#E2E8F0',
                                     boxShadow: 'none',
                                     fontSize: '13px'
@@ -2795,7 +4482,7 @@ export default function AccountingReviewPage() {
                                 onChange={(selected: any) => updateLine(line.id, 'cost_center_id', selected ? selected.value : '')}
                               />
                             </td>
-                            <td className="p-3 border-l border-gray-100 text-center">
+                            <td className="p-3 border-l border-gray-100 text-center align-middle">
                               <input 
                                 type="text" 
                                 inputMode="decimal"
@@ -2805,11 +4492,11 @@ export default function AccountingReviewPage() {
                                   const val = cleanAmountInput(e.target.value);
                                   updateLine(line.id, 'debit', val);
                                 }}
-                                className="w-full px-2 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-center font-mono font-bold text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-600 focus:border-teal-600 transition" 
+                                className="w-full h-[48px] px-2 bg-gray-50 border border-gray-200 rounded-xl text-center font-mono font-bold text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-600 focus:border-teal-600 transition" 
                                 placeholder="0.00"
                               />
                             </td>
-                            <td className="p-3 text-center">
+                            <td className="p-3 text-center align-middle">
                               <input 
                                 type="text" 
                                 inputMode="decimal"
@@ -2819,7 +4506,7 @@ export default function AccountingReviewPage() {
                                   const val = cleanAmountInput(e.target.value);
                                   updateLine(line.id, 'credit', val);
                                 }}
-                                className="w-full px-2 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-center font-mono font-bold text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-600 focus:border-teal-600 transition" 
+                                className="w-full h-[48px] px-2 bg-gray-50 border border-gray-200 rounded-xl text-center font-mono font-bold text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-600 focus:border-teal-600 transition" 
                                 placeholder="0.00"
                               />
                             </td>
@@ -2882,67 +4569,411 @@ export default function AccountingReviewPage() {
                     </table>
                   </div>
                 </div>
+                  </>
+                ) : (
+                  <>
+                    {/* Step 2: Second Journal Entry (Exact Classic Layout) */}
+                    <div className="shrink-0 bg-gray-50/80 rounded-2xl p-4 sm:p-5 border border-gray-200 grid grid-cols-1 lg:grid-cols-12 gap-4">
+                      <div className="lg:col-span-5 flex flex-col gap-3">
+                        <div>
+                          <label className="block text-xs font-bold text-gray-700 mb-1.5">تاريخ القيد الثاني</label>
+                          <div
+                            onClick={(e) => {
+                              const input = e.currentTarget.querySelector('input[type="date"]');
+                              if (input) { try { (input as any).showPicker?.(); } catch {} }
+                            }}
+                            className="relative w-full px-3.5 py-2.5 border border-gray-300 rounded-xl bg-white text-sm text-gray-800 font-medium flex items-center justify-between cursor-pointer select-none focus-within:ring-2 focus-within:ring-teal-600 focus-within:border-transparent transition shadow-2xs"
+                          >
+                            <span dir="ltr" className="font-mono tracking-wide pointer-events-none">
+                              {secondJournalEntry.date ? (() => {
+                                const parts = secondJournalEntry.date.split('-');
+                                return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : secondJournalEntry.date;
+                              })() : 'DD/MM/YYYY'}
+                            </span>
+                            <svg className="w-4 h-4 text-gray-500 shrink-0 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                            </svg>
+                            <input
+                              type="date"
+                              lang="en"
+                              value={secondJournalEntry.date}
+                              onClick={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch {} }}
+                              onChange={(e) => setSecondJournalEntry(prev => ({ ...prev, date: e.target.value }))}
+                              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-700 mb-1.5">عملة القيد</label>
+                          <div className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl bg-gray-100/70 text-sm font-semibold text-gray-700 flex items-center justify-between">
+                            <span>ريال سعودي (SAR)</span>
+                            <span className="text-xs px-2 py-0.5 rounded bg-white border border-gray-200 font-mono text-gray-500">SAR</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="lg:col-span-7 flex flex-col">
+                        <label className="block text-xs font-bold text-gray-700 mb-1.5">الوصف العام للقيد الثاني</label>
+                        <textarea
+                          rows={3}
+                          value={secondJournalEntry.notes}
+                          onChange={(e) => setSecondJournalEntry(prev => ({ ...prev, notes: e.target.value }))}
+                          placeholder="أدخل وصف أو ملاحظات قيد تسوية المكتب..."
+                          className="w-full flex-1 p-3 border border-gray-300 rounded-xl bg-white text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-transparent transition shadow-2xs resize-none"
+                        ></textarea>
+                      </div>
+                    </div>
+
+                    <div className="shrink-0 rounded-2xl border border-gray-200 overflow-hidden shadow-2xs bg-white">
+                      <div className="overflow-x-visible">
+                        <table className="w-full text-right border-collapse">
+                          <thead>
+                            <tr className="bg-gray-50/90 text-gray-700 text-xs font-bold uppercase tracking-wider border-b border-gray-200">
+                              <th className="p-3.5 w-[28%]">اسم الحساب <span className="text-red-500">*</span></th>
+                              <th className="p-3.5 w-[24%]">الوصف والبيان</th>
+                              <th className="p-3.5 w-[28%]">مركز التكلفة (العميل)</th>
+                              <th className="p-3.5 w-[10%] text-center">مدين <span className="text-red-500">*</span></th>
+                              <th className="p-3.5 w-[10%] text-center">دائن <span className="text-red-500">*</span></th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-gray-100 text-sm">
+                            {secondJournalEntry.lines.map((line) => (
+                              <tr key={line.id} className="hover:bg-teal-50/20 transition">
+                                <td className="p-3 align-middle">
+                                  <Select
+                                    options={accountOptions}
+                                    value={accountOptions.find((opt: any) => String(opt.value) === String(line.account_id)) || null}
+                                    onChange={(opt: any) => updateSecondLine(line.id, 'account_id', opt?.value || '')}
+                                    placeholder="اختر الحساب..."
+                                    isSearchable
+                                    menuPortalTarget={typeof document !== 'undefined' ? document.body : null}
+                                    styles={{
+                                      control: (base: any) => ({ ...base, minHeight: '48px', borderRadius: '0.75rem', borderColor: '#d1d5db' }),
+                                      menuPortal: (base: any) => ({ ...base, zIndex: 9999 }),
+                                    }}
+                                  />
+                                </td>
+                                <td className="p-3 align-middle">
+                                  <textarea
+                                    rows={2}
+                                    value={line.notes}
+                                    onChange={(e) => updateSecondLine(line.id, 'notes', e.target.value)}
+                                    className="w-full h-[48px] px-3 py-1.5 border border-gray-300 rounded-xl text-xs leading-snug bg-white focus:outline-none focus:ring-2 focus:ring-teal-600 focus:border-transparent resize-none"
+                                  />
+                                </td>
+                                <td className="p-3 align-middle">
+                                  <Select
+                                    options={costCenterOptions}
+                                    value={costCenterOptions.find((opt: any) => String(opt.value) === String(line.cost_center_id)) || null}
+                                    onChange={(opt: any) => updateSecondLine(line.id, 'cost_center_id', opt?.value || '')}
+                                    placeholder="مركز التكلفة..."
+                                    isSearchable
+                                    isClearable
+                                    menuPortalTarget={typeof document !== 'undefined' ? document.body : null}
+                                    styles={{
+                                      control: (base: any) => ({ ...base, minHeight: '48px', borderRadius: '0.75rem', borderColor: '#d1d5db' }),
+                                      menuPortal: (base: any) => ({ ...base, zIndex: 9999 }),
+                                    }}
+                                  />
+                                </td>
+                                <td className="p-3 align-middle text-center">
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    dir="ltr"
+                                    value={line.debit}
+                                    onChange={(e) => updateSecondLine(line.id, 'debit', cleanAmountInput(e.target.value))}
+                                    className="w-full h-[48px] px-2.5 border border-gray-300 rounded-xl text-center font-mono text-sm font-bold text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+                                  />
+                                </td>
+                                <td className="p-3 align-middle text-center">
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    dir="ltr"
+                                    value={line.credit}
+                                    onChange={(e) => updateSecondLine(line.id, 'credit', cleanAmountInput(e.target.value))}
+                                    className="w-full h-[48px] px-2.5 border border-gray-300 rounded-xl text-center font-mono text-sm font-bold text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+                                  />
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                          {(() => {
+                            const totalDebit2 = secondJournalEntry.lines.reduce((sum, l) => sum + (parseFloat(String(l.debit)) || 0), 0);
+                            const totalCredit2 = secondJournalEntry.lines.reduce((sum, l) => sum + (parseFloat(String(l.credit)) || 0), 0);
+                            const isBalanced2 = Math.abs(totalDebit2 - totalCredit2) <= 0.05;
+                            return (
+                              <tfoot className="bg-gray-50/90 border-t-2 border-gray-200">
+                                <tr>
+                                  <td colSpan={3} className="p-3.5 text-left font-bold text-gray-700">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-xs text-gray-500 font-medium">إجمالي القيد الثاني</span>
+                                      <span
+                                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold"
+                                        style={isBalanced2 ? {
+                                          backgroundColor: '#ECFDF5',
+                                          color: '#065F46',
+                                          border: '1.5px solid #6EE7B7'
+                                        } : {
+                                          backgroundColor: '#FEF2F2',
+                                          color: '#B91C1C',
+                                          border: '1.5px solid #FCA5A5'
+                                        }}
+                                      >
+                                        {isBalanced2 ? `✓ القيد متزن (0.00 ر.س)` : `يوجد فرق: ${Math.abs(totalDebit2 - totalCredit2).toFixed(2)} ر.س`}
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td className="p-3.5 text-center font-mono text-base font-extrabold text-gray-900 border-l border-gray-200">
+                                    {totalDebit2.toFixed(2)}
+                                  </td>
+                                  <td className="p-3.5 text-center font-mono text-base font-extrabold text-gray-900">
+                                    {totalCredit2.toFixed(2)}
+                                  </td>
+                                </tr>
+                              </tfoot>
+                            );
+                          })()}
+                        </table>
+                      </div>
+                    </div>
+                  </>
+                )}
+                </>
+                )}
 
               </div>
 
               {/* Modal Footer Action Bar */}
-              <div className="px-6 py-4 bg-gray-50 border-t border-gray-200 flex items-center justify-between flex-wrap gap-3">
+              <div className="px-6 py-4 bg-gray-50 border-t border-gray-200 flex items-center justify-between flex-wrap gap-3 shrink-0">
                 <div className="text-xs text-gray-500 font-medium">
-                  يتم ترحيل القيد كقيد يومية معتمد ومربوط بمراكز التكلفة في دفترة.
+                  {selectedOrder?.isInstallmentFemaleOrder
+                    ? `الخطوة ${installmentModalStep} من 4 • عقد دفعات نسائي يُرحّل على 4 قيود معتمدة ومربوطة بمركز تكلفة العميل في دفترة.`
+                    : selectedOrder?.isMaleOrder
+                    ? `الخطوة ${maleModalStep} من 2 • العقد الرجالي يُرحّل على قيدين معتمدين ومربوطين بمركز تكلفة العميل في دفترة.`
+                    : 'يتم ترحيل القيد كقيد يومية معتمد ومربوط بمراكز التكلفة في دفترة.'}
                 </div>
                 
-                <div className="flex items-center gap-3">
-                  {!selectedOrder?.isJournalPosted && (
-                    <button
-                      type="button"
-                      onClick={() => openManualModal(selectedOrder)}
-                      className="px-3.5 py-2.5 border border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs active:scale-95"
-                    >
-                      <svg className="w-4 h-4 text-emerald-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                      </svg>
-                      <span>تم ترحيله مسبقاً (يدوياً)</span>
-                    </button>
-                  )}
-                  <button 
-                    type="button"
-                    onClick={() => setIsModalOpen(false)} 
-                    className="px-5 py-2.5 border border-gray-300 rounded-xl text-sm font-semibold text-gray-700 bg-white hover:bg-gray-100 transition cursor-pointer"
-                  >
-                    إلغاء
-                  </button>
-
-                  {(selectedOrder?.isJournalPosted || selectedOrder?.daftraJournalId) ? (
-                    <div 
-                      style={{ backgroundColor: '#047857', color: '#ffffff', borderColor: '#065f46' }}
-                      className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold shadow-md select-none border"
-                    >
-                      <svg style={{ color: '#a7f3d0' }} className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                      </svg>
-                      <span style={{ color: '#ffffff' }} className="font-bold">تم ترحيل هذا القيد مسبقاً لدفترة</span>
-                    </div>
-                  ) : (
-                    <button 
-                      type="button"
-                      disabled={submittingJournal}
-                      onClick={submitJournalEntry} 
-                      className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold shadow-md transition-all active:scale-95 bg-[#1A4D4F] hover:bg-[#164044] text-white hover:shadow-lg disabled:opacity-75 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      {submittingJournal ? (
+                <div className="flex items-center gap-3 flex-wrap">
+                  {selectedOrder?.isInstallmentFemaleOrder ? (
+                    (() => {
+                      const activeEntry = installmentEntries.find((e) => e.step === installmentModalStep);
+                      const stepPosted = activeEntry ? isInstallmentStepPosted(selectedOrder, activeEntry.step) : false;
+                      return (
                         <>
-                          <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
-                          <span>جاري ترحيل القيد لدفترة...</span>
+                          {activeEntry && !stepPosted && (
+                            <button
+                              type="button"
+                              onClick={() => openManualModal(selectedOrder, activeEntry.stage)}
+                              className="px-3.5 py-2.5 border border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs active:scale-95"
+                            >
+                              <span>تم ترحيل القيد {activeEntry.step} يدوياً</span>
+                            </button>
+                          )}
+
+                          {installmentModalStep > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setInstallmentModalStep((installmentModalStep - 1) as 1 | 2 | 3 | 4)}
+                              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-semibold border border-gray-300 text-gray-700 bg-white hover:bg-gray-100 transition cursor-pointer"
+                            >
+                              <ChevronRight className="w-4 h-4" />
+                              <span>السابق</span>
+                            </button>
+                          )}
+
+                          {activeEntry && !stepPosted && (
+                            <button
+                              type="button"
+                              disabled={submittingInstallmentStep}
+                              onClick={() => submitInstallmentStep(activeEntry.step)}
+                              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold border border-teal-700 text-teal-900 bg-white hover:bg-teal-50 transition cursor-pointer disabled:opacity-60"
+                            >
+                              <span>{submittingInstallmentStep ? 'جاري الترحيل...' : `ترحيل القيد ${activeEntry.step} فقط`}</span>
+                            </button>
+                          )}
+
+                          {installmentModalStep < 4 ? (
+                            <button
+                              type="button"
+                              onClick={() => setInstallmentModalStep((installmentModalStep + 1) as 1 | 2 | 3 | 4)}
+                              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold shadow-md transition-all active:scale-95 bg-[#1A4D4F] hover:bg-[#164044] text-white cursor-pointer"
+                            >
+                              <span>التالي: القيد {installmentModalStep + 1}</span>
+                              <ChevronLeft className="w-4 h-4" />
+                            </button>
+                          ) : isOrderFullyPosted(selectedOrder) ? (
+                            <div
+                              style={{ backgroundColor: '#047857', color: '#ffffff', borderColor: '#065f46' }}
+                              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold shadow-md select-none border"
+                            >
+                              <span style={{ color: '#ffffff' }}>✓ تم ترحيل جميع القيود لدفترة</span>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={submittingInstallmentStep}
+                              onClick={submitAllInstallmentSteps}
+                              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold shadow-md transition-all active:scale-95 bg-[#1A4D4F] hover:bg-[#164044] text-white hover:shadow-lg disabled:opacity-75 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                              {submittingInstallmentStep ? (
+                                <>
+                                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                                  <span>جاري الترحيل لدفترة...</span>
+                                </>
+                              ) : (
+                                <span>اعتماد وترحيل جميع القيود لدفترة</span>
+                              )}
+                            </button>
+                          )}
+                        </>
+                      );
+                    })()
+                  ) : selectedOrder?.isMaleOrder ? (
+                    <>
+                      {maleModalStep === 1 && !selectedOrder?.isJournalPosted && (
+                        <button
+                          type="button"
+                          onClick={() => openManualModal(selectedOrder, 'primary')}
+                          className="px-3.5 py-2.5 border border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs active:scale-95"
+                        >
+                          <span>تم ترحيل القيد 1 يدوياً</span>
+                        </button>
+                      )}
+                      {maleModalStep === 2 && !selectedOrder?.isSecondJournalPosted && (
+                        <button
+                          type="button"
+                          onClick={() => openManualModal(selectedOrder, 'secondary')}
+                          className="px-3.5 py-2.5 border border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs active:scale-95"
+                        >
+                          <span>تم ترحيل القيد 2 يدوياً</span>
+                        </button>
+                      )}
+
+                      {maleModalStep === 1 ? (
+                        <>
+                          {!selectedOrder?.isJournalPosted && (
+                            <button
+                              type="button"
+                              disabled={submittingJournal || submittingSecondJournal}
+                              onClick={submitJournalEntry}
+                              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold border border-teal-700 text-teal-900 bg-white hover:bg-teal-50 transition cursor-pointer disabled:opacity-60"
+                            >
+                              <span>{submittingJournal ? 'جاري الترحيل...' : 'ترحيل القيد الأول فقط'}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setMaleModalStep(2)}
+                            className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold shadow-md transition-all active:scale-95 bg-[#1A4D4F] hover:bg-[#164044] text-white cursor-pointer"
+                          >
+                            <span>التالي: القيد الثاني</span>
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
                         </>
                       ) : (
                         <>
-                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                          </svg>
-                          <span>اعتماد وترحيل إلى دفترة</span>
+                          <button
+                            type="button"
+                            onClick={() => setMaleModalStep(1)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-semibold border border-gray-300 text-gray-700 bg-white hover:bg-gray-100 transition cursor-pointer"
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                            <span>السابق: القيد الأول</span>
+                          </button>
+
+                          {isOrderFullyPosted(selectedOrder) ? (
+                            <div 
+                              style={{ backgroundColor: '#047857', color: '#ffffff', borderColor: '#065f46' }}
+                              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold shadow-md select-none border"
+                            >
+                              <span style={{ color: '#ffffff' }}>✓ تم ترحيل القيدين لدفترة</span>
+                            </div>
+                          ) : (
+                            <>
+                              {!selectedOrder?.isSecondJournalPosted && (
+                                <button
+                                  type="button"
+                                  disabled={submittingJournal || submittingSecondJournal}
+                                  onClick={submitSecondJournalEntry}
+                                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold border border-teal-700 text-teal-900 bg-white hover:bg-teal-50 transition cursor-pointer disabled:opacity-60"
+                                >
+                                  <span>{submittingSecondJournal ? 'جاري الترحيل...' : 'ترحيل القيد الثاني فقط'}</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={submittingJournal || submittingSecondJournal}
+                                onClick={submitBothMaleJournals}
+                                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold shadow-md transition-all active:scale-95 bg-[#1A4D4F] hover:bg-[#164044] text-white hover:shadow-lg disabled:opacity-75 disabled:cursor-not-allowed cursor-pointer"
+                              >
+                                {(submittingJournal || submittingSecondJournal) ? (
+                                  <>
+                                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                                    <span>جاري الترحيل لدفترة...</span>
+                                  </>
+                                ) : (
+                                  <span>
+                                    {!selectedOrder?.isJournalPosted && !selectedOrder?.isSecondJournalPosted
+                                      ? 'اعتماد وترحيل القيدين لدفترة'
+                                      : !selectedOrder?.isJournalPosted
+                                        ? 'ترحيل القيد الأول لدفترة'
+                                        : 'ترحيل القيد الثاني لدفترة'}
+                                  </span>
+                                )}
+                              </button>
+                            </>
+                          )}
                         </>
                       )}
-                    </button>
+                    </>
+                  ) : (
+                    <>
+                      {!selectedOrder?.isJournalPosted && (
+                        <button
+                          type="button"
+                          onClick={() => openManualModal(selectedOrder, 'primary')}
+                          className="px-3.5 py-2.5 border border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs active:scale-95"
+                        >
+                          <svg className="w-4 h-4 text-emerald-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                          </svg>
+                          <span>تم ترحيله مسبقاً (يدوياً)</span>
+                        </button>
+                      )}
+                      {(selectedOrder?.isJournalPosted || selectedOrder?.daftraJournalId) ? (
+                        <div 
+                          style={{ backgroundColor: '#047857', color: '#ffffff', borderColor: '#065f46' }}
+                          className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold shadow-md select-none border"
+                        >
+                          <svg style={{ color: '#a7f3d0' }} className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                          </svg>
+                          <span style={{ color: '#ffffff' }} className="font-bold">تم ترحيل هذا القيد مسبقاً لدفترة</span>
+                        </div>
+                      ) : (
+                        <button 
+                          type="button"
+                          disabled={submittingJournal}
+                          onClick={submitJournalEntry} 
+                          className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold shadow-md transition-all active:scale-95 bg-[#1A4D4F] hover:bg-[#164044] text-white hover:shadow-lg disabled:opacity-75 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          {submittingJournal ? (
+                            <>
+                              <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                              <span>جاري ترحيل القيد لدفترة...</span>
+                            </>
+                          ) : (
+                            <>
+                              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                              </svg>
+                              <span>اعتماد وترحيل إلى دفترة</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -3465,7 +5496,7 @@ export default function AccountingReviewPage() {
               </div>
 
               {/* Modal Body */}
-              <div className="p-6 overflow-y-auto max-h-[calc(85vh-140px)] flex flex-col gap-5">
+              <div className="p-4 overflow-y-auto flex-1 min-h-0 flex flex-col gap-3">
                 {selectedExpense.isJournalPosted && (
                   <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-center gap-3 text-emerald-900 font-bold text-sm">
                     <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
@@ -3538,7 +5569,7 @@ export default function AccountingReviewPage() {
                 </div>
 
                 {/* Journal Table */}
-                <div className="rounded-2xl border border-gray-200 overflow-hidden shadow-2xs bg-white">
+                <div className="shrink-0 rounded-2xl border border-gray-200 overflow-hidden shadow-2xs bg-white">
                   <div className="overflow-x-visible">
                     <table className="w-full text-right border-collapse">
                       <thead>
@@ -3569,8 +5600,8 @@ export default function AccountingReviewPage() {
                                   menuPortal: (base: any) => ({ ...base, zIndex: 99999 }),
                                   control: (base: any, state: any) => ({
                                     ...base,
-                                    minHeight: '38px',
-                                    borderRadius: '10px',
+                                    minHeight: '48px',
+                                    borderRadius: '12px',
                                     borderColor: state.isFocused ? '#1A4D4F' : '#d1d5db',
                                     boxShadow: 'none',
                                     fontSize: '12px',
@@ -3581,16 +5612,16 @@ export default function AccountingReviewPage() {
                               />
                             </td>
 
-                            <td className="p-2.5">
-                              <input
-                                type="text"
+                            <td className="p-2.5 align-middle">
+                              <textarea
+                                rows={2}
                                 value={line.notes}
                                 onChange={(e) => handleExpenseLineChange(idx, 'notes', e.target.value)}
-                                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white focus:outline-none focus:ring-1 focus:ring-teal-600 focus:border-teal-600 transition"
+                                className="w-full h-[48px] px-3 py-1.5 border border-gray-300 rounded-xl text-xs leading-snug bg-white focus:outline-none focus:ring-1 focus:ring-teal-600 focus:border-teal-600 transition resize-none"
                               />
                             </td>
 
-                            <td className="p-2.5">
+                            <td className="p-2.5 align-middle">
                               <Select
                                 isRtl
                                 isSearchable
@@ -3607,8 +5638,8 @@ export default function AccountingReviewPage() {
                                   menuPortal: (base: any) => ({ ...base, zIndex: 99999 }),
                                   control: (base: any, state: any) => ({
                                     ...base,
-                                    minHeight: '38px',
-                                    borderRadius: '10px',
+                                    minHeight: '48px',
+                                    borderRadius: '12px',
                                     borderColor: state.isFocused ? '#1A4D4F' : '#d1d5db',
                                     boxShadow: 'none',
                                     fontSize: '12px',
@@ -3619,7 +5650,7 @@ export default function AccountingReviewPage() {
                               />
                             </td>
 
-                            <td className="p-3 border-l border-gray-100 text-center">
+                            <td className="p-3 border-l border-gray-100 text-center align-middle">
                               <input
                                 type="text"
                                 inputMode="decimal"
@@ -3629,12 +5660,12 @@ export default function AccountingReviewPage() {
                                   const val = cleanAmountInput(e.target.value);
                                   handleExpenseLineChange(idx, 'debit', val);
                                 }}
-                                className="w-full px-2 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-center font-mono font-bold text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-600 focus:border-teal-600 transition"
+                                className="w-full h-[48px] px-2 bg-gray-50 border border-gray-200 rounded-xl text-center font-mono font-bold text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-600 focus:border-teal-600 transition"
                                 placeholder="0.00"
                               />
                             </td>
 
-                            <td className="p-3 text-center">
+                            <td className="p-3 text-center align-middle">
                               <input
                                 type="text"
                                 inputMode="decimal"
@@ -3644,7 +5675,7 @@ export default function AccountingReviewPage() {
                                   const val = cleanAmountInput(e.target.value);
                                   handleExpenseLineChange(idx, 'credit', val);
                                 }}
-                                className="w-full px-2 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-center font-mono font-bold text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-600 focus:border-teal-600 transition"
+                                className="w-full h-[48px] px-2 bg-gray-50 border border-gray-200 rounded-xl text-center font-mono font-bold text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-600 focus:border-teal-600 transition"
                                 placeholder="0.00"
                               />
                             </td>

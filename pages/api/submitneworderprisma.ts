@@ -43,7 +43,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     clientID,
     visaId,
     AmountWithoutTax,
-    TaxAmount
+    TaxAmount,
+    InsuranceAmount,
+    PromissoryNoteAmount,
+    transferReceipt
   } = req.body;
 
   try {
@@ -104,10 +107,55 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       });
     }
 
+    const totalNum = Number(Total);
+    const paidNumInput = Number(Paid);
+    const withoutTaxNum = AmountWithoutTax !== undefined && AmountWithoutTax !== null && AmountWithoutTax !== '' ? Number(AmountWithoutTax) : null;
+    const taxNum = TaxAmount !== undefined && TaxAmount !== null && TaxAmount !== '' ? Number(TaxAmount) : null;
+
+    if (isNaN(totalNum) || totalNum <= 0) {
+      return res.status(400).json({ message: "المبلغ الكامل يجب أن يكون رقمًا إيجابيًا" });
+    }
+    if (withoutTaxNum !== null && (isNaN(withoutTaxNum) || withoutTaxNum < 0)) {
+      return res.status(400).json({ message: "المبلغ بدون ضريبة يجب أن يكون رقمًا غير سالب" });
+    }
+    if (taxNum !== null && (isNaN(taxNum) || taxNum < 0)) {
+      return res.status(400).json({ message: "قيمة الضريبة المضافة يجب أن تكون رقمًا غير سالب" });
+    }
+    if (withoutTaxNum !== null && withoutTaxNum > 0 && totalNum < withoutTaxNum) {
+      return res.status(400).json({ message: "المبلغ الكامل لا يمكن أن يكون أقل من المبلغ بدون ضريبة" });
+    }
+    if (isNaN(paidNumInput) || paidNumInput < 0 || paidNumInput > totalNum) {
+      return res.status(400).json({ message: "المبلغ المدفوع يجب أن يكون بين 0 والمبلغ الكامل" });
+    }
+
     if (PaymentMethod !== 'cash' && PaymentMethod !== 'كاش') {
+      if (paidNumInput <= 0) {
+        return res.status(400).json({ message: "في حالة التقسيط، يجب أن يكون المبلغ المدفوع أكبر من صفر" });
+      }
+      if (paidNumInput >= totalNum) {
+        return res.status(400).json({ message: "في حالة التقسيط، يجب أن يكون المبلغ المدفوع أقل من المبلغ الكامل" });
+      }
+      if (InsuranceAmount === undefined || InsuranceAmount === null || InsuranceAmount === '') {
+        return res.status(400).json({ message: "مبلغ التأمين إجباري لطرق الدفع غير الكاش" });
+      }
+      const insNum = Number(InsuranceAmount);
+      if (isNaN(insNum) || insNum < 0 || insNum > totalNum) {
+        return res.status(400).json({ message: "مبلغ التأمين يجب أن يكون بين 0 والمبلغ الكامل للعقد" });
+      }
+      if (PromissoryNoteAmount !== undefined && PromissoryNoteAmount !== null && PromissoryNoteAmount !== '') {
+        const pnaNum = Number(PromissoryNoteAmount);
+        if (isNaN(pnaNum) || pnaNum < 0 || pnaNum > totalNum) {
+          return res.status(400).json({ message: "قيمة سند لأمر يجب أن تكون بين 0 والمبلغ الكامل للعقد" });
+        }
+      }
       if (!orderDocument) {
         return res.status(400).json({ message: "ملف سند لأمر إجباري لطرق الدفع غير الكاش" });
       }
+      if (!transferReceipt) {
+        return res.status(400).json({ message: "مرفق إيصال الحوالة إجباري لطرق الدفع غير الكاش" });
+      }
+    } else if (paidNumInput !== totalNum) {
+      return res.status(400).json({ message: "في حالة الدفع دفعة واحدة، يجب أن يكون المبلغ المدفوع مساويًا للمبلغ الكامل ولا يوجد مبلغ متبقي" });
     }
 
     // ✅ التحقق من وجود التأشيرة وأنها متاحة
@@ -203,12 +251,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         Religion,
         PhoneNumber,
         orderDocument: orderDocument || null,
+        transferReceipt: (PaymentMethod !== 'cash' && PaymentMethod !== 'كاش') ? (transferReceipt || null) : null,
         contract: contract || null,
         ages: age + "",
         paid: Paid == null ? undefined : Number(Paid),
         Total: Total == null ? undefined : Number(Total),
         AmountWithoutTax: AmountWithoutTax == null ? undefined : Number(AmountWithoutTax),
         TaxAmount: TaxAmount == null ? undefined : Number(TaxAmount),
+        InsuranceAmount: (PaymentMethod !== 'cash' && PaymentMethod !== 'كاش' && InsuranceAmount !== undefined && InsuranceAmount !== '') ? Number(InsuranceAmount) : null,
+        PromissoryNoteAmount: (PaymentMethod !== 'cash' && PaymentMethod !== 'كاش' && PromissoryNoteAmount !== undefined && PromissoryNoteAmount !== '') ? Number(PromissoryNoteAmount) : null,
         visa: {
           connect: {
             id: Number(visaId)

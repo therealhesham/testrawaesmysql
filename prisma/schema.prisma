@@ -461,6 +461,9 @@ Installments Int?
   AmountWithoutTax Float?
   TaxAmount        Float?
   paid    Float?
+  InsuranceAmount  Float?
+  PromissoryNoteAmount Float?
+  transferReceipt  String?   @db.VarChar(255)
   payments Payment[]
   notes String?
   foreignLaborApproval Boolean? @default(false)
@@ -479,9 +482,37 @@ Installments Int?
   isJournalPosted    Boolean?  @default(false)
   daftraJournalId    String?   @db.VarChar(255)
   journalPostedAt    DateTime?
+  isSecondJournalPosted Boolean? @default(false)
+  secondDaftraJournalId String?  @db.VarChar(255)
+  secondJournalPostedAt DateTime?
+  isThirdJournalPosted  Boolean? @default(false)
+  thirdDaftraJournalId  String?  @db.VarChar(255)
+  thirdJournalPostedAt  DateTime?
+  isFourthJournalPosted Boolean? @default(false)
+  fourthDaftraJournalId String?  @db.VarChar(255)
+  fourthJournalPostedAt DateTime?
   workerEscapes      workerEscape[]
 
   tickets_details tickets_details[]
+  installmentPayments OrderInstallmentPayment[]
+}
+
+model OrderInstallmentPayment {
+  id                Int       @id @default(autoincrement())
+  orderId           Int
+  order             neworder  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  installmentNumber Int
+  amount            Float
+  notes             String?   @db.Text
+  transferReceipt   String?   @db.VarChar(500)
+  paidBy            String?   @db.VarChar(255)
+  isJournalPosted   Boolean   @default(false)
+  daftraJournalId   String?   @db.VarChar(255)
+  journalPostedAt   DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@index([orderId])
+  @@index([isJournalPosted])
 }
 model tickets_details {
   id                Int       @id @default(autoincrement())

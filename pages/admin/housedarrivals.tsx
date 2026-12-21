@@ -11793,44 +11793,29 @@ const confirmDeleteNote = async () => {
                             <label className="block text-xs font-bold text-gray-700 mb-1">
                               سبب الترحيل <span className="text-red-500">*</span>
                             </label>
-                            <div className="flex gap-2">
-                              <div className="relative w-1/3 shrink-0">
-                                <select
-                                  value={
-                                    ['حالة مرضية', 'حمل', 'رفض عمل', 'عدم لياقة طبية', 'انتهاء العقد', 'هروب'].includes(deportationForm.externalReason)
-                                      ? deportationForm.externalReason
-                                      : 'other'
-                                  }
-                                  onChange={(e) => {
-                                    if (e.target.value !== 'other') {
-                                      setDeportationForm({ ...deportationForm, externalReason: e.target.value });
-                                    } else {
-                                      setDeportationForm({ ...deportationForm, externalReason: '' });
-                                    }
-                                  }}
-                                  style={{ backgroundImage: 'none' }}
-                                  className="w-full appearance-none bg-white border border-gray-300 rounded-lg py-2.5 pr-3 pl-8 text-right text-sm focus:ring-2 focus:ring-teal-600 outline-none cursor-pointer"
-                                >
-                                  <option value="حالة مرضية">حالة مرضية</option>
-                                  <option value="حمل">حمل</option>
-                                  <option value="رفض عمل">رفض عمل</option>
-                                  <option value="عدم لياقة طبية">عدم لياقة طبية</option>
-                                  <option value="انتهاء العقد">انتهاء العقد</option>
-                                  <option value="هروب">هروب</option>
-                                  <option value="other">أخرى (تحديد)</option>
-                                </select>
-                                <div className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400">
-                                  <ChevronDown className="w-4 h-4" />
-                                </div>
-                              </div>
-                              <input
-                                type="text"
+                            <div className="relative w-full">
+                              <select
                                 required
-                                placeholder="سبب الترحيل بالتفصيل..."
-                                value={deportationForm.externalReason}
+                                value={
+                                  ['حالة مرضية', 'حمل', 'رفض عمل', 'عدم لياقة طبية', 'انتهاء العقد', 'هروب'].includes(deportationForm.externalReason)
+                                    ? deportationForm.externalReason
+                                    : ''
+                                }
                                 onChange={(e) => setDeportationForm({ ...deportationForm, externalReason: e.target.value })}
-                                className="flex-1 bg-white border border-gray-300 rounded-lg p-2.5 text-right text-sm focus:ring-2 focus:ring-teal-600 outline-none"
-                              />
+                                style={{ backgroundImage: 'none' }}
+                                className="w-full appearance-none bg-white border border-gray-300 rounded-lg py-2.5 pr-3 pl-9 text-right text-sm focus:ring-2 focus:ring-teal-600 outline-none cursor-pointer"
+                              >
+                                <option value="">اختر سبب الترحيل...</option>
+                                <option value="حالة مرضية">حالة مرضية</option>
+                                <option value="حمل">حمل</option>
+                                <option value="رفض عمل">رفض عمل</option>
+                                <option value="عدم لياقة طبية">عدم لياقة طبية</option>
+                                <option value="انتهاء العقد">انتهاء العقد</option>
+                                <option value="هروب">هروب</option>
+                              </select>
+                              <div className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400">
+                                <ChevronDown className="w-4 h-4" />
+                              </div>
                             </div>
                           </div>
 

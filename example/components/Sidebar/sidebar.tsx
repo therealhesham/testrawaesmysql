@@ -229,10 +229,11 @@ const Sidebar = (props: any) => {
   const getNavItemClasses = useCallback(
     (menu: MenuItem) => {
       return classNames(
-        "flex items-center px-4 py-1 mx-3 my-1 rounded-xl hover:bg-teal-700/60 transition-all duration-300 ease-in-out cursor-pointer group",
+        "flex items-center px-4 mx-3 rounded-xl hover:bg-teal-700/60 transition-all duration-300 ease-in-out cursor-pointer group",
         {
+          "py-1 my-1": !toggleCollapse,
+          "py-1.5 my-1 justify-center": toggleCollapse,
           "bg-teal-600/70 shadow-md": activeMenu?.id === menu.id,
-          "justify-center": toggleCollapse,
         }
       );
     },
@@ -340,16 +341,16 @@ const Sidebar = (props: any) => {
     {/* نتوء فتح وإغلاق القائمة الجانبية (Tab) */}
     <button
       onClick={handleSidebarToggle}
-      className="absolute top-1/2 -translate-y-1/2 -left-5 w-5 h-14 bg-[#1a4d4f] rounded-l-lg border-y border-l border-teal-700/50 flex items-center justify-center shadow-[-3px_0_8px_rgba(0,0,0,0.15)] hover:bg-teal-700/90 transition-all duration-300 cursor-pointer z-50"
+      className="absolute top-1/2 -translate-y-1/2 -left-5 w-5 h-14 bg-[#1a4d4f] rounded-l-lg border-y border-l border-teal-700/50 flex items-center justify-center shadow-[-3px_0_8px_rgba(0,0,0,0.15)] hover:bg-teal-700/90 transition-all duration-300 cursor-pointer z-50 outline-none focus:outline-none focus-visible:outline-none"
       aria-label={toggleCollapse ? "Expand sidebar" : "Collapse sidebar"}
     >
       <CollapsIcon className={classNames("w-3 h-3 text-white transition-transform duration-300", { "rotate-180": !toggleCollapse })} />
     </button>
 
-    <div className="flex flex-col relative min-h-full">
+    <div className="flex flex-col relative h-full overflow-hidden">
 
       {/* Header Section */}
-      <div className="flex items-center justify-center relative p-6 border-b border-teal-700/30">
+      <div className="flex items-center justify-center relative p-4 shrink-0 border-b border-teal-700/30">
         {!toggleCollapse ? (
           <div className="flex flex-col items-center gap-3">
             <div className="relative">
@@ -399,7 +400,7 @@ const Sidebar = (props: any) => {
       </div>
 
       {/* Menu Items */}
-      <nav className="flex flex-col mt-6 flex-grow overflow-y-auto pb-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <nav className="flex flex-col mt-3 flex-1 min-h-0 overflow-y-auto pb-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {menuItems
           .filter((menu): menu is MenuItem => {
             // إخفاء خيار الشكاوى إذا لم يكن لدى المستخدم صلاحية حل الشكاوى
@@ -453,7 +454,7 @@ const Sidebar = (props: any) => {
                 {menu.link ? (
                   <Link href={menu.link}>
                     <a className={`flex ${Style["tajawal-medium"]} items-center w-full h-full`}>
-                      <Icon className="w-7 h-7 shrink-0 group-hover:scale-110 transition-transform duration-200" />
+                      <Icon className={classNames("shrink-0 group-hover:scale-110 transition-transform duration-200", toggleCollapse ? "w-6 h-6" : "w-5 h-5")} />
                       {!toggleCollapse && (
                         <div className="flex items-center justify-between flex-1">
                           <span className={`text-md font-medium mr-4 ml-3 ${Style["tajawal-medium"]}`}>
@@ -475,7 +476,7 @@ const Sidebar = (props: any) => {
                   </Link>
                 ) : (
                   <div className="flex items-center w-full h-full">
-                    <Icon className="w-7 h-7 group-hover:scale-110 transition-transform duration-200" />
+                    <Icon className={classNames("shrink-0 group-hover:scale-110 transition-transform duration-200", toggleCollapse ? "w-6 h-6" : "w-5 h-5")} />
                     {!toggleCollapse && (
                       <div className="flex items-center justify-between flex-1">
                         <span className={`text-md font-medium mr-4 ml-3 ${Style["tajawal-medium"]}`}>
@@ -610,7 +611,7 @@ const Sidebar = (props: any) => {
       )}
 
       {/* زر تسجيل الخروج مثبت أسفل */}
-      <div className="absolute bottom-0 left-0 w-full p-6 border-t border-teal-800 bg-[#1a4d4f] flex flex-col gap-3 items-end">
+      <div className="shrink-0 w-full p-4 border-t border-teal-800 bg-[#1a4d4f] flex flex-col gap-3 items-end">
         {!toggleCollapse && (
           <button
             className={`flex justify-center w-full border rounded-md border-gray text-white py-3 ${Style["tajawal-regular"]}`}

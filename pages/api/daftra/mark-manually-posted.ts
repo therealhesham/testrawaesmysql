@@ -9,14 +9,53 @@ export default async function handler(
     return res.status(405).json({ message: 'Method Not Allowed' });
   }
 
-  const { orderId, expenseId, expenseType, daftraJournalNumber, notes, userId, clientId, clientName, contractNumber } = req.body;
+  const { orderId, journalStage, installmentPaymentId, expenseId, expenseType, daftraJournalNumber, notes, userId, clientId, clientName, contractNumber } = req.body;
 
-  if (!orderId && !expenseId) {
-    return res.status(400).json({ message: 'معرف الطلب أو المصروف مطلوب' });
+  if (!orderId && !expenseId && !installmentPaymentId) {
+    return res.status(400).json({ message: 'معرف الطلب أو المصروف أو الدفعة مطلوب' });
   }
 
   try {
     const journalNum = (daftraJournalNumber || '').trim() || 'مرحل يدوياً';
+
+    if (installmentPaymentId) {
+      const payRows: any[] = await (prisma as any).$queryRawUnsafe(
+        'SELECT id, orderId, installmentNumber, amount FROM OrderInstallmentPayment WHERE id = ? LIMIT 1',
+        Number(installmentPaymentId)
+      );
+      if (!payRows?.[0]) {
+        return res.status(404).json({ message: 'الدفعة غير موجودة' });
+      }
+      await (prisma as any).$executeRawUnsafe(
+        'UPDATE OrderInstallmentPayment SET isJournalPosted = 1, daftraJournalId = ?, journalPostedAt = NOW(3) WHERE id = ?',
+        journalNum,
+        Number(installmentPaymentId)
+      );
+
+      try {
+        const parsedUserId = userId ? Number(userId) : null;
+        let validUserId: number | null = null;
+        if (parsedUserId) {
+          const u = await prisma.user.findUnique({ where: { id: parsedUserId }, select: { id: true } });
+          if (u) validUserId = u.id;
+        }
+        const payRow = payRows[0];
+        await (prisma as any).accountSystemLogs.create({
+          data: {
+            action: `تعيين قيد دفعة عقد مرحل يدوياً - الدفعة #${payRow.installmentNumber} للطلب #${payRow.orderId}${contractNumber ? ` (${contractNumber})` : ''}`,
+            actionType: 'daftra_manual_entry',
+            actionStatus: 'success',
+            actionAmount: payRow.amount ? Number(payRow.amount) : 0,
+            actionUserId: validUserId,
+            actionNotes: `تم نقل قيد الدفعة لقائمة القيود المرحلة يدوياً (رقم القيد بدفترة: ${journalNum})${clientName ? ` - العميل: ${clientName}` : ''}${notes ? ` - ملاحظات: ${notes}` : ''}`
+          }
+        });
+      } catch {}
+
+      return res.status(200).json({
+        message: 'تم تعيين قيد الدفعة كمرحل يدوياً بنجاح',
+      });
+    }
 
     if (expenseId) {
       const existingExpense: any = await (prisma as any).employeeCashDetail.findUnique({
@@ -78,14 +117,29 @@ export default async function handler(
     }
 
     // Update order status as posted
-    const updatedOrder = await (prisma as any).neworder.update({
-      where: { id: Number(orderId) },
-      data: {
-        isJournalPosted: true,
-        daftraJournalId: journalNum,
-        journalPostedAt: new Date()
-      }
-    });
+    let updatedOrder = existingOrder;
+    const manualStageCols: Record<string, { flag: string; idCol: string; atCol: string }> = {
+      secondary: { flag: 'isSecondJournalPosted', idCol: 'secondDaftraJournalId', atCol: 'secondJournalPostedAt' },
+      third: { flag: 'isThirdJournalPosted', idCol: 'thirdDaftraJournalId', atCol: 'thirdJournalPostedAt' },
+      fourth: { flag: 'isFourthJournalPosted', idCol: 'fourthDaftraJournalId', atCol: 'fourthJournalPostedAt' },
+    };
+    if (journalStage && manualStageCols[journalStage]) {
+      const cols = manualStageCols[journalStage];
+      await (prisma as any).$executeRawUnsafe(
+        `UPDATE neworder SET ${cols.flag} = 1, ${cols.idCol} = ?, ${cols.atCol} = NOW(3) WHERE id = ?`,
+        journalNum,
+        Number(orderId)
+      );
+    } else {
+      updatedOrder = await (prisma as any).neworder.update({
+        where: { id: Number(orderId) },
+        data: {
+          isJournalPosted: true,
+          daftraJournalId: journalNum,
+          journalPostedAt: new Date()
+        }
+      });
+    }
 
     // Log action to accountSystemLogs
     try {

@@ -21,6 +21,8 @@ export default async function handler(
   const apiKey = process.env.DAFTRA_API_KEY || req.body?.apiKey;
   const { 
     orderId, 
+    journalStage,
+    installmentPaymentId,
     expenseId,
     feedId,
     expenseType,
@@ -43,19 +45,72 @@ export default async function handler(
     previousDaftraJournalId
   } = req.body;
 
-  if (!subdomain || !apiKey || !lines) {
+  if (!subdomain || !apiKey || !Array.isArray(lines) || lines.length === 0) {
     console.error('Missing required parameters:', { hasSubdomain: !!subdomain, hasApiKey: !!apiKey, hasLines: !!lines, body: req.body });
     return res.status(400).json({ message: 'Missing required parameters' });
   }
 
+  if (lines.some((l: any) => !l.account_id || Number(l.account_id) <= 0)) {
+    return res.status(400).json({ message: 'يرجى تحديد جميع الحسابات المطلوبة في القيد' });
+  }
+
+  const serverTotalDebit = lines.reduce((sum: number, l: any) => sum + (Number(l.debit) || 0), 0);
+  const serverTotalCredit = lines.reduce((sum: number, l: any) => sum + (Number(l.credit) || 0), 0);
+  if (serverTotalDebit <= 0 || Math.abs(serverTotalDebit - serverTotalCredit) > 0.05) {
+    return res.status(400).json({ message: 'القيد المحاسبي غير متزن أو قيمته غير صالحة' });
+  }
+
+  let expenseAttachmentUrl: string | null = req.body?.attachmentUrl || null;
+
+  if (installmentPaymentId) {
+    try {
+      const payRows: any[] = await (prisma as any).$queryRawUnsafe(
+        'SELECT id, isJournalPosted, daftraJournalId, transferReceipt FROM OrderInstallmentPayment WHERE id = ? LIMIT 1',
+        Number(installmentPaymentId)
+      );
+      if (payRows?.[0]?.isJournalPosted) {
+        return res.status(400).json({
+          message: `تم ترحيل قيد هذه الدفعة مسبقاً إلى دفترة برقم قيد #${payRows[0].daftraJournalId || ''}`
+        });
+      }
+      if (!expenseAttachmentUrl && payRows?.[0]?.transferReceipt) {
+        expenseAttachmentUrl = String(payRows[0].transferReceipt).trim();
+      }
+    } catch (checkErr) {
+      console.warn('Installment payment duplicate check warning:', checkErr);
+    }
+  }
+
   // Prevent duplicate journal posting if order is already posted
-  if (orderId) {
+  if (orderId && !installmentPaymentId) {
     try {
       const existingOrder: any = await (prisma as any).neworder.findUnique({
         where: { id: Number(orderId) },
-        select: { id: true, isJournalPosted: true, daftraJournalId: true, journalPostedAt: true }
+        select: {
+          id: true,
+          isJournalPosted: true,
+          daftraJournalId: true,
+          journalPostedAt: true,
+        }
       });
-      if (existingOrder?.isJournalPosted) {
+      const stageMap: Record<string, { flag: string; idCol: string; label: string }> = {
+        secondary: { flag: 'isSecondJournalPosted', idCol: 'secondDaftraJournalId', label: 'الثاني' },
+        third: { flag: 'isThirdJournalPosted', idCol: 'thirdDaftraJournalId', label: 'الثالث' },
+        fourth: { flag: 'isFourthJournalPosted', idCol: 'fourthDaftraJournalId', label: 'الرابع' },
+      };
+
+      if (journalStage && stageMap[journalStage]) {
+        const cfg = stageMap[journalStage];
+        const secRows: any[] = await (prisma as any).$queryRawUnsafe(
+          `SELECT ${cfg.flag} AS isPosted, ${cfg.idCol} AS jId FROM neworder WHERE id = ? LIMIT 1`,
+          Number(orderId)
+        );
+        if (secRows?.[0]?.isPosted) {
+          return res.status(400).json({
+            message: `تم ترحيل القيد ${cfg.label} مسبقاً إلى دفترة برقم قيد #${secRows[0].jId || ''}`
+          });
+        }
+      } else if (existingOrder?.isJournalPosted) {
         return res.status(400).json({
           message: `تم ترحيل هذا القيد مسبقاً إلى دفترة برقم قيد #${existingOrder.daftraJournalId || ''}`
         });
@@ -64,8 +119,6 @@ export default async function handler(
       console.warn('Order duplicate check warning:', checkErr);
     }
   }
-
-  let expenseAttachmentUrl: string | null = req.body?.attachmentUrl || null;
 
   if (expenseId) {
     try {
@@ -108,19 +161,28 @@ export default async function handler(
   const primaryCostCenterId = lines.find((l: any) => l.cost_center_id)?.cost_center_id;
 
   const baseDescription = notes || `قيد مالي للعقد رقم ${contractNumber || orderId}`;
-  const fullAttachmentUrl =
-    expenseAttachmentUrl && /^https?:\/\//i.test(expenseAttachmentUrl)
-      ? expenseAttachmentUrl
-      : expenseAttachmentUrl && req.headers.host
-      ? `${req.headers['x-forwarded-proto'] || 'https'}://${req.headers.host}${
-          expenseAttachmentUrl.startsWith('/') ? '' : '/'
-        }${expenseAttachmentUrl}`
-      : expenseAttachmentUrl;
+  const rawAttachments: string[] = Array.isArray(req.body?.attachmentUrls)
+    ? req.body.attachmentUrls.filter((u: any) => typeof u === 'string' && u.trim() !== '')
+    : expenseAttachmentUrl
+    ? [expenseAttachmentUrl]
+    : [];
+
+  const normalizeAttUrl = (u: string) =>
+    /^https?:\/\//i.test(u)
+      ? u
+      : req.headers.host
+      ? `${req.headers['x-forwarded-proto'] || 'https'}://${req.headers.host}${u.startsWith('/') ? '' : '/'}${u}`
+      : u;
+
+  const fullAttachmentUrls = rawAttachments.map(normalizeAttUrl);
+  const fullAttachmentUrl = fullAttachmentUrls[0] || null;
+  const attachmentText =
+    fullAttachmentUrls.length > 0 ? `\n\nالمرفقات:\n${fullAttachmentUrls.join('\n')}` : '';
 
   const payload: any = {
     "Journal": {
       "date": date || new Date().toISOString().split('T')[0], // YYYY-MM-DD
-      "description": fullAttachmentUrl ? `${baseDescription}\n\nالمرفق:\n${fullAttachmentUrl}` : baseDescription,
+      "description": `${baseDescription}${attachmentText}`,
       "currency_code": "SAR"
     },
     "JournalTransaction": lines.map((line: any) => {
@@ -212,44 +274,70 @@ export default async function handler(
     }
 
     // Update order status and synced financial amounts in database as posted
-    if (orderId) {
+    let expenseAttachmentUrl: string | null = req.body?.attachmentUrl || null;
+
+  if (installmentPaymentId) {
       try {
-        const updateData: any = {
-          isJournalPosted: true,
-          daftraJournalId: String(daftraJournalId || ''),
-          journalPostedAt: new Date()
+        await (prisma as any).$executeRawUnsafe(
+          'UPDATE OrderInstallmentPayment SET isJournalPosted = 1, daftraJournalId = ?, journalPostedAt = NOW(3) WHERE id = ?',
+          String(daftraJournalId || ''),
+          Number(installmentPaymentId)
+        );
+      } catch (payUpdateErr) {
+        console.error('Failed to update OrderInstallmentPayment daftraJournalId:', payUpdateErr);
+      }
+    } else if (orderId) {
+      try {
+        const updateColsMap: Record<string, { flag: string; idCol: string; atCol: string }> = {
+          secondary: { flag: 'isSecondJournalPosted', idCol: 'secondDaftraJournalId', atCol: 'secondJournalPostedAt' },
+          third: { flag: 'isThirdJournalPosted', idCol: 'thirdDaftraJournalId', atCol: 'thirdJournalPostedAt' },
+          fourth: { flag: 'isFourthJournalPosted', idCol: 'fourthDaftraJournalId', atCol: 'fourthJournalPostedAt' },
         };
+        if (journalStage && updateColsMap[journalStage]) {
+          const cols = updateColsMap[journalStage];
+          await (prisma as any).$executeRawUnsafe(
+            `UPDATE neworder SET ${cols.flag} = 1, ${cols.idCol} = ?, ${cols.atCol} = NOW(3) WHERE id = ?`,
+            String(daftraJournalId || ''),
+            Number(orderId)
+          );
+        } else {
+          const updateData: any = {
+            isJournalPosted: true,
+            daftraJournalId: String(daftraJournalId || ''),
+            journalPostedAt: new Date()
+          };
 
-        const revLine = lines.find((l: any) => l.type === 'revenue') || lines[1];
-        const taxLine = lines.find((l: any) => l.type === 'tax') || lines[2];
-        const clientLine = lines.find((l: any) => l.type === 'client') || lines[0];
+          const revLine = lines.find((l: any) => l.type === 'revenue') || lines[1];
+          const taxLine = lines.find((l: any) => l.type === 'tax') || lines[2];
+          const clientLine = lines.find((l: any) => l.type === 'client') || lines[0];
 
-        const finalTotal = totalAmount != null && !isNaN(Number(totalAmount)) 
-          ? Number(totalAmount) 
-          : (Number(clientLine?.debit) || 0);
+          const finalTotal = totalAmount != null && !isNaN(Number(totalAmount)) 
+            ? Number(totalAmount) 
+            : (Number(clientLine?.debit) || 0);
 
-        const finalRevenue = revenueAmount != null && !isNaN(Number(revenueAmount)) 
-          ? Number(revenueAmount) 
-          : (Number(revLine?.credit) || 0);
+          const finalRevenue = revenueAmount != null && !isNaN(Number(revenueAmount)) 
+            ? Number(revenueAmount) 
+            : (Number(revLine?.credit) || 0);
 
-        const finalTax = taxAmount != null && !isNaN(Number(taxAmount)) 
-          ? Number(taxAmount) 
-          : (Number(taxLine?.credit) || 0);
+          const finalTax = taxAmount != null && !isNaN(Number(taxAmount)) 
+            ? Number(taxAmount) 
+            : (Number(taxLine?.credit) || 0);
 
-        if (finalTotal > 0) {
-          updateData.Total = parseFloat(finalTotal.toFixed(2));
+          if (finalTotal > 0) {
+            updateData.Total = parseFloat(finalTotal.toFixed(2));
+          }
+          if (finalRevenue > 0) {
+            updateData.AmountWithoutTax = parseFloat(finalRevenue.toFixed(2));
+          }
+          if (finalTax >= 0) {
+            updateData.TaxAmount = parseFloat(finalTax.toFixed(2));
+          }
+
+          await (prisma as any).neworder.update({
+            where: { id: Number(orderId) },
+            data: updateData
+          });
         }
-        if (finalRevenue > 0) {
-          updateData.AmountWithoutTax = parseFloat(finalRevenue.toFixed(2));
-        }
-        if (finalTax >= 0) {
-          updateData.TaxAmount = parseFloat(finalTax.toFixed(2));
-        }
-
-        await (prisma as any).neworder.update({
-          where: { id: Number(orderId) },
-          data: updateData
-        });
       } catch (orderUpdateErr) {
         console.error('Failed to update neworder isJournalPosted and amounts:', orderUpdateErr);
       }

@@ -1622,7 +1622,7 @@ export default function ExpenseCustodyLedgerPage() {
                           <td className="p-3 text-center">{tx.mainAccount || '—'}</td>
                           <td className="p-3 text-center">{tx.expenseCard || '—'}</td>
                           <td className="p-3 text-center">{tx.employeeName || '—'}</td>
-                          <td className="p-3 text-right max-w-xs truncate" title={tx.description}>
+                          <td className="p-3 text-right min-w-[220px] max-w-md whitespace-normal break-words leading-relaxed" title={tx.description}>
                             {tx.description || '—'}
                           </td>
                           <td className="p-3 text-center font-medium text-emerald-700">

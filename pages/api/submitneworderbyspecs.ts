@@ -6,7 +6,7 @@ import {
   parseConfirmGenderQuotaWarning,
   REQUIRES_GENDER_QUOTA_CONFIRMATION,
 } from "../../lib/bookingGenderQuota";
-import { sendOrderNotifications } from "../../lib/notificationsHelper";
+import { sendOrderNotifications, sendAccountingReviewNotification } from "../../lib/notificationsHelper";
 
 export default async function handler(
   req: NextApiRequest,
@@ -224,6 +224,13 @@ export default async function handler(
         homemaidId || "",
         (res.socket as any)?.server?.io
       ).catch((e: any) => console.error("Error in background notifications", e));
+
+      if (Number(Total) > 0) {
+        sendAccountingReviewNotification(
+          result.id,
+          (res.socket as any)?.server?.io
+        ).catch((e: any) => console.error("Error in accounting review notification", e));
+      }
     } catch (notifError) {
       console.error("Error importing/sending notifications", notifError);
     }

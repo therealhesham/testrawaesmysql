@@ -55,7 +55,10 @@ interface FormData {
   Remaining: number | string;
   AmountWithoutTax?: number | string;
   TaxAmount?: number | string;
+  InsuranceAmount?: number | string;
+  PromissoryNoteAmount?: number | string;
   orderDocument: string;
+  transferReceipt?: string;
   contract: string;
   visaId: string; // Added visa ID
 }
@@ -82,12 +85,16 @@ const [formData, setFormData] = useState<FormData>({
   Total: 0,
   Paid: 0,
   Remaining: 0,
+  InsuranceAmount: '',
+  PromissoryNoteAmount: 100,
   orderDocument: '',
+  transferReceipt: '',
   contract: '',
   visaId: '',
 });
   const [fileUploaded, setFileUploaded] = useState({
     orderDocument: false,
+    transferReceipt: false,
     contract: false,
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -106,14 +113,18 @@ const [formData, setFormData] = useState<FormData>({
 // أضف هذا state بعد الـ states الموجودة
 const [uploadedFileNames, setUploadedFileNames] = useState<Record<string, string>>({
   orderDocument: '',
+  transferReceipt: '',
   contract: '',
 });
 const [isUploading, setIsUploading] = useState<Record<string, boolean>>({
   orderDocument: false,
+  transferReceipt: false,
   contract: false,
 });
 const [isExtractingAmount, setIsExtractingAmount] = useState(false);
 const [justExtracted, setJustExtracted] = useState(false);
+const [isExtractingReceipt, setIsExtractingReceipt] = useState(false);
+const [justExtractedReceipt, setJustExtractedReceipt] = useState(false);
   // Auto search states for clients
   const [clientSuggestions, setClientSuggestions] = useState<any[]>([]);
   const [showClientSuggestions, setShowClientSuggestions] = useState(false);
@@ -137,6 +148,7 @@ const [justExtracted, setJustExtracted] = useState(false);
 
   const fileInputRefs = {
     orderDocument: useRef<HTMLInputElement>(null),
+    transferReceipt: useRef<HTMLInputElement>(null),
     contract: useRef<HTMLInputElement>(null),
   };
 
@@ -184,15 +196,22 @@ const [justExtracted, setJustExtracted] = useState(false);
     if (Number(formData.Paid) > Number(formData.Total)) {
       return 'المبلغ المدفوع لا يمكن أن يكون أكبر من المبلغ الكامل';
     }
+
+    if (formData.PaymentMethod === 'cash' && Number(formData.Paid) !== Number(formData.Total)) {
+      return 'في حالة الدفع دفعة واحدة، يجب أن يكون المبلغ المدفوع مساويًا للمبلغ الكامل ولا يوجد مبلغ متبقي';
+    }
     
     return null;
   };
 
   const validateFiles = (): string | null => {
-    // ملف سند الأمر غير مطلوب للدفع كاش
+    // ملف سند الأمر وإيصال الحوالة غير مطلوبين للدفع كاش
     if (formData.PaymentMethod !== 'cash') {
       if (!fileUploaded.orderDocument && !formData.orderDocument) {
         return 'ملف سند الأمر مطلوب';
+      }
+      if (!fileUploaded.transferReceipt && !formData.transferReceipt) {
+        return 'مرفق إيصال الحوالة مطلوب';
       }
     }
     if (!fileUploaded.contract && !formData.contract) {
@@ -491,6 +510,7 @@ const handleHomemaidSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
             // religion:order.homemaidInfo.religion,
             Remaining: 0,
             orderDocument: order.documentUpload.files || '',
+            transferReceipt: '',
             contract: order.ticketUpload.files || '',
             City: matchedClient?.city || '',
             visaId: '' // Added visa ID
@@ -499,6 +519,7 @@ const handleHomemaidSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
           setFormData(mappedFormData);
           setFileUploaded({
             orderDocument: !!order.documentUpload.files,
+            transferReceipt: false,
             contract: !!order.ticketUpload.files,
           });
           
@@ -654,6 +675,46 @@ const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, fileId: 
          setIsExtractingAmount(false);
       }
     }
+
+    if (fileId === 'transferReceipt') {
+      setIsExtractingReceipt(true);
+      try {
+        const formDataUpload = new FormData();
+        formDataUpload.append('image', file, file.name);
+
+        const response = await fetch('https://aidoc.rawaes.com/api/extractreceipt', {
+          method: 'POST',
+          body: formDataUpload,
+        });
+
+        if (!response.ok) {
+          throw new Error('فشل استخراج مبلغ الحوالة');
+        }
+
+        const aiRes = await response.json();
+        const extractedPaid = Number(aiRes?.amount);
+        if (!isNaN(extractedPaid) && extractedPaid > 0) {
+          setFormData((prev) => {
+            const total = Number(prev.Total) || 0;
+            return {
+              ...prev,
+              Paid: extractedPaid,
+              Remaining: total - extractedPaid,
+            };
+          });
+          setJustExtractedReceipt(true);
+          setTimeout(() => setJustExtractedReceipt(false), 5000);
+        }
+      } catch (err) {
+        console.error('Error extracting transfer receipt amount:', err);
+        setErrors((prev) => ({
+          ...prev,
+          transferReceipt: 'تم رفع الإيصال لكن تعذر استخراج المبلغ تلقائياً، يرجى إدخال المبلغ المدفوع يدوياً',
+        }));
+      } finally {
+        setIsExtractingReceipt(false);
+      }
+    }
   } catch (error: any) {
     console.error('Error uploading file:', error);
     setErrors((prev) => ({ ...prev, [fileId]: error.message || 'حدث خطأ أثناء رفع الملف' }));
@@ -673,20 +734,48 @@ const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, fileId: 
     }
   };
 
+  const sanitizeDecimalInput = (raw: string): string => {
+    const normalized = raw
+      .replace(/[٠-٩]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 1632 + 48))
+      .replace(/[۰-۹]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 1776 + 48))
+      .replace(/[^0-9.]/g, '');
+    const dotIdx = normalized.indexOf('.');
+    if (dotIdx === -1) return normalized;
+    return normalized.slice(0, dotIdx + 1) + normalized.slice(dotIdx + 1).replace(/\./g, '');
+  };
+
+  const decimalNumericFields = new Set([
+    'Total',
+    'Paid',
+    'AmountWithoutTax',
+    'TaxAmount',
+    'InsuranceAmount',
+    'PromissoryNoteAmount',
+  ]);
+
   const handleFormChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
+    const cleanValue = decimalNumericFields.has(name) ? sanitizeDecimalInput(value) : value;
     setFormData((prev) => {
-      const updatedFormData = { ...prev, [name]: value };
+      const updatedFormData = { ...prev, [name]: cleanValue };
       if (name === 'Total' || name === 'Paid') {
         const total = parseFloat(updatedFormData.Total as any) || 0;
         const paid = parseFloat(updatedFormData.Paid as any) || 0;
         updatedFormData.Remaining = total - paid;
       }
-      // إذا تم تغيير طريقة الدفع إلى كاش، امسح ملف سند الأمر
+      // إذا تم تغيير طريقة الدفع إلى كاش، امسح ملف سند الأمر وإيصال الحوالة وحقول التقسيط
       if (name === 'PaymentMethod' && value === 'cash') {
         updatedFormData.orderDocument = '';
-        setFileUploaded((prev) => ({ ...prev, orderDocument: false }));
-        setUploadedFileNames((prev) => ({ ...prev, orderDocument: '' }));
+        updatedFormData.transferReceipt = '';
+        updatedFormData.InsuranceAmount = '';
+        setFileUploaded((prev) => ({ ...prev, orderDocument: false, transferReceipt: false }));
+        setUploadedFileNames((prev) => ({ ...prev, orderDocument: '', transferReceipt: '' }));
+      }
+      // عند التبديل إلى دفعتين أو 3 دفعات أو مخصص، اجعل قيمة سند لأمر تلقائياً 100 ريال إذا لم تكن محددة
+      if (name === 'PaymentMethod' && value !== 'cash') {
+        if (prev.PaymentMethod === 'cash' || prev.PromissoryNoteAmount === '' || prev.PromissoryNoteAmount === undefined) {
+          updatedFormData.PromissoryNoteAmount = 100;
+        }
       }
       return updatedFormData;
     });
@@ -700,11 +789,14 @@ const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, fileId: 
       });
     }
     
-    // إذا تم تغيير طريقة الدفع إلى كاش، امسح أخطاء ملف سند الأمر
+    // إذا تم تغيير طريقة الدفع إلى كاش، امسح أخطاء ملف سند الأمر وإيصال الحوالة
     if (name === 'PaymentMethod' && value === 'cash') {
       setErrors((prev) => {
         const newErrors = { ...prev };
         delete newErrors.orderDocument;
+        delete newErrors.transferReceipt;
+        delete newErrors.InsuranceAmount;
+        delete newErrors.PromissoryNoteAmount;
         return newErrors;
       });
     }
@@ -782,24 +874,66 @@ const validateForm = () => {
   // Payment validation
   const total = Number(formData.Total);
   const paid = Number(formData.Paid);
+  const withoutTax = formData.AmountWithoutTax !== '' && formData.AmountWithoutTax !== undefined ? Number(formData.AmountWithoutTax) : null;
+  const taxAmount = formData.TaxAmount !== '' && formData.TaxAmount !== undefined ? Number(formData.TaxAmount) : null;
+
+  if (withoutTax !== null && (isNaN(withoutTax) || withoutTax < 0)) {
+    newErrors.AmountWithoutTax = 'المبلغ بدون ضريبة يجب أن يكون رقمًا غير سالب';
+  }
+
+  if (taxAmount !== null && (isNaN(taxAmount) || taxAmount < 0)) {
+    newErrors.TaxAmount = 'قيمة الضريبة المضافة يجب أن تكون رقمًا غير سالب';
+  }
   
   if (isNaN(total) || total <= 0) {
     newErrors.Total = 'المبلغ الكامل يجب أن يكون رقمًا إيجابيًا';
+  } else if (withoutTax !== null && !isNaN(withoutTax) && withoutTax > 0 && total < withoutTax) {
+    newErrors.Total = 'المبلغ الكامل لا يمكن أن يكون أقل من المبلغ بدون ضريبة';
   }
   
   if (isNaN(paid) || paid < 0) {
     newErrors.Paid = 'المبلغ المدفوع يجب أن يكون رقمًا غير سالب';
-  }
-  
-  if (!isNaN(total) && !isNaN(paid) && paid > total) {
+  } else if (!isNaN(total) && paid > total) {
     newErrors.Paid = 'المبلغ المدفوع لا يمكن أن يكون أكبر من المبلغ الكامل';
+  } else if (formData.PaymentMethod === 'cash' && !isNaN(total) && paid !== total) {
+    newErrors.Paid = 'في حالة الدفع دفعة واحدة، يجب أن يكون المبلغ المدفوع مساويًا للمبلغ الكامل ولا يوجد مبلغ متبقي';
+  } else if (formData.PaymentMethod !== 'cash') {
+    if (paid <= 0) {
+      newErrors.Paid = 'في حالة التقسيط، يجب أن يكون المبلغ المدفوع (الدفعة الأولى) أكبر من صفر';
+    } else if (!isNaN(total) && total > 0 && paid >= total) {
+      newErrors.Paid = 'في حالة التقسيط، يجب أن يكون المبلغ المدفوع أقل من المبلغ الكامل (اختر دفعة واحدة للسداد الكامل)';
+    }
+  }
+
+  if (formData.PaymentMethod !== 'cash') {
+    if (formData.InsuranceAmount === '' || formData.InsuranceAmount === undefined || formData.InsuranceAmount === null) {
+      newErrors.InsuranceAmount = 'مبلغ التأمين إجباري في حالة التقسيط';
+    } else {
+      const ins = Number(formData.InsuranceAmount);
+      if (isNaN(ins) || ins < 0) {
+        newErrors.InsuranceAmount = 'مبلغ التأمين يجب أن يكون رقمًا غير سالب';
+      } else if (!isNaN(total) && total > 0 && ins > total) {
+        newErrors.InsuranceAmount = 'مبلغ التأمين لا يمكن أن يكون أكبر من المبلغ الكامل للعقد';
+      }
+    }
+    if (formData.PromissoryNoteAmount !== '' && formData.PromissoryNoteAmount !== undefined) {
+      const pna = Number(formData.PromissoryNoteAmount);
+      if (isNaN(pna) || pna < 0) {
+        newErrors.PromissoryNoteAmount = 'قيمة سند لأمر يجب أن تكون رقمًا غير سالب';
+      } else if (!isNaN(total) && total > 0 && pna > total) {
+        newErrors.PromissoryNoteAmount = 'قيمة سند لأمر لا يمكن أن تكون أكبر من المبلغ الكامل للعقد';
+      }
+    }
   }
 
   // File validation
-  // ملف سند الأمر غير مطلوب للدفع كاش
+  // ملف سند الأمر وإيصال الحوالة غير مطلوبين للدفع كاش
   if (formData.PaymentMethod !== 'cash') {
     if (!fileUploaded.orderDocument && !formData.orderDocument?.trim()) {
       newErrors.orderDocument = 'ملف سند الأمر مطلوب';
+    }
+    if (!fileUploaded.transferReceipt && !formData.transferReceipt?.trim()) {
+      newErrors.transferReceipt = 'مرفق إيصال الحوالة مطلوب';
     }
   }
 
@@ -851,11 +985,11 @@ const validateForm = () => {
 
       setModalMessage(orderId ? 'تم تحديث الطلب بنجاح' : 'تم إضافة الطلب بنجاح');
       setShowSuccessModal(true);
-      setFileUploaded({ orderDocument: false, contract: false });
+      setFileUploaded({ orderDocument: false, transferReceipt: false, contract: false });
       setErrors({});
       onSuccess();
-      setFileUploaded({ orderDocument: false, contract: false });
-setUploadedFileNames({ orderDocument: '', contract: '' }); 
+      setFileUploaded({ orderDocument: false, transferReceipt: false, contract: false });
+setUploadedFileNames({ orderDocument: '', transferReceipt: '', contract: '' }); 
     } catch (error: any) {
       setModalMessage(error.response?.data?.message || `حدث خطأ أثناء ${orderId ? 'تحديث' : 'إضافة'} الطلب`);
       setShowErrorModal(true);
@@ -1014,11 +1148,11 @@ const arabicRegionMap: { [key: string]: string } = {
       closeGenderQuotaModal();
       setModalMessage(orderId ? 'تم تحديث الطلب بنجاح' : 'تم إضافة الطلب بنجاح');
       setShowSuccessModal(true);
-      setFileUploaded({ orderDocument: false, contract: false });
+      setFileUploaded({ orderDocument: false, transferReceipt: false, contract: false });
       setErrors({});
       onSuccess();
-      setFileUploaded({ orderDocument: false, contract: false });
-      setUploadedFileNames({ orderDocument: '', contract: '' });
+      setFileUploaded({ orderDocument: false, transferReceipt: false, contract: false });
+      setUploadedFileNames({ orderDocument: '', transferReceipt: '', contract: '' });
     } catch (error: any) {
       setModalMessage(
         error.response?.data?.message || `حدث خطأ أثناء ${orderId ? 'تحديث' : 'إضافة'} الطلب`
@@ -1283,131 +1417,6 @@ const arabicRegionMap: { [key: string]: string } = {
             <p className="text-yellow-700">يرجى اختيار العميل والعاملة أولاً لعرض التأشيرات المتاحة</p>
           </div>
         )}
-      {/* Upload Contract Section Above Invoice */}
-      <div className={`mb-6 border rounded-xl p-4 shadow-sm transition-all duration-500 ${
-        justExtracted 
-          ? 'bg-emerald-50 border-emerald-400 ring-2 ring-emerald-300 ring-offset-1 shadow-md scale-[1.005]' 
-          : formData.contract 
-            ? 'bg-gradient-to-l from-emerald-50/90 via-teal-50/70 to-white border-teal-300' 
-            : 'bg-gradient-to-l from-teal-50/80 to-white border-teal-200'
-      }`}>
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-          <input
-            type="file"
-            id="contract"
-            ref={fileInputRefs['contract']}
-            className="hidden"
-            accept="application/pdf,image/jpeg,image/png"
-            onChange={(e) => handleFileChange(e, 'contract')}
-          />
-
-          {formData.contract ? (
-            /* Uploaded State: Professional File & AI Extraction Card */
-            <>
-              <div className="flex items-center gap-3.5 flex-1 min-w-0">
-                {/* Large PDF/Doc Icon */}
-                <div className={`w-12 h-12 rounded-xl bg-red-50 border border-red-200 flex flex-col items-center justify-center flex-shrink-0 shadow-sm text-red-600 transition-transform duration-300 ${justExtracted ? 'scale-110 ring-2 ring-emerald-400' : ''}`}>
-                  <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                  </svg>
-                  <span className="text-[9px] font-bold uppercase tracking-wider -mt-0.5">PDF</span>
-                </div>
-
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-sm font-bold text-gray-900 truncate" title={uploadedFileNames['contract'] || 'ملف الفاتورة'}>
-                      {uploadedFileNames['contract'] || 'ملف الفاتورة.pdf'}
-                    </h3>
-                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition-colors duration-300 ${
-                      justExtracted 
-                        ? 'bg-emerald-200 text-emerald-900 border-emerald-400 shadow-sm' 
-                        : 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                    }`}>
-                      <span className="relative flex h-2 w-2">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-600"></span>
-                      </span>
-                      {justExtracted ? '✨ تم استخراج مبالغ الفاتورة بنجاح' : 'تم استخراج الفاتورة وحفظ الملف'}
-                    </span>
-                  </div>
-                  <p className="text-gray-500 text-xs mt-1 flex items-center gap-1.5">
-                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-teal-600"></span>
-                    تم استخراج مبالغ الفاتورة وتعبئة الحقول المالية وحفظ ملف الفاتورة في النظام.
-                  </p>
-                </div>
-              </div>
-
-              {/* Action Buttons on Left Side */}
-              <div className="flex items-center gap-2.5 flex-shrink-0 w-full md:w-auto justify-end">
-                <a
-                  href={formData.contract}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center justify-center gap-1.5 px-3.5 py-2 bg-white border border-teal-700 text-teal-900 rounded-lg text-xs font-bold hover:bg-teal-50 transition shadow-sm"
-                >
-                  <svg className="w-4 h-4 text-teal-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                  </svg>
-                  عرض ملف الفاتورة
-                </a>
-                <button
-                  type="button"
-                  disabled={isSubmitting || isUploading['contract'] || isExtractingAmount}
-                  onClick={() => handleButtonClick('contract')}
-                  className="flex items-center justify-center gap-1 px-3 py-2 border border-gray-300 bg-white text-gray-700 rounded-lg text-xs font-medium hover:bg-gray-50 hover:text-gray-900 transition"
-                >
-                  <svg className="w-3.5 h-3.5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                  </svg>
-                  تغيير الملف
-                </button>
-              </div>
-            </>
-          ) : (
-            /* Initial State */
-            <>
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-teal-800 text-white flex items-center justify-center flex-shrink-0 shadow-sm">
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-                </div>
-                <div>
-                  <h2 className="text-sm font-bold text-teal-950">استخراج ذكي لبيانات الفاتورة</h2>
-                  <p className="text-gray-500 text-xs mt-0.5">
-                    قم برفع ملف الفاتورة (PDF أو صورة) وسيقوم الذكاء الاصطناعي باستخراج المبالغ وتعبئة الفاتورة تلقائياً.
-                  </p>
-                </div>
-              </div>
-              
-              <div className="w-full md:w-auto flex-shrink-0">
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  className={`w-full md:w-auto flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg text-xs sm:text-sm font-medium transition duration-200 ${
-                    isUploading['contract'] || isExtractingAmount
-                      ? 'bg-gray-300 text-gray-500 cursor-wait'
-                      : 'bg-teal-800 text-white hover:bg-teal-900 shadow-sm'
-                  }`}
-                  onClick={() => handleButtonClick('contract')}
-                >
-                  {isUploading['contract'] || isExtractingAmount ? (
-                    <>
-                      <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-current"></div>
-                      <span>جاري استخراج بيانات الفاتورة...</span>
-                    </>
-                  ) : (
-                    <>
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
-                      <span>رفع ملف الفاتورة</span>
-                    </>
-                  )}
-                </button>
-                {errors['contract'] && <p className="text-red-500 text-xs mt-1 text-center font-medium">{errors['contract']}</p>}
-              </div>
-            </>
-          )}
-        </div>
-      </div>
 
       {/* Invoice Layout */}
       <div className="mb-8 bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
@@ -1419,11 +1428,14 @@ const arabicRegionMap: { [key: string]: string } = {
         </div>
 
         <div className="p-4">
-          <div className="flex flex-col lg:flex-row gap-5">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             
-            {/* Right Side: Payment Methods (Stacked) */}
-            <div className="lg:w-1/3 flex flex-col gap-2.5">
-              <h3 className="text-xs font-semibold text-gray-500 uppercase">اختر طريقة الدفع</h3>
+            {/* Step 1 (Right): Payment Methods */}
+            <div className="lg:col-span-3 flex flex-col gap-2.5">
+              <h3 className="text-xs font-semibold text-gray-500 uppercase flex items-center gap-1.5">
+                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-800 text-white text-[11px] font-bold">1</span>
+                اختر طريقة الدفع
+              </h3>
               {[
                 { option: 'دفعة واحدة', value: 'cash', imgSrc: <CashIcon className="w-5 h-5" /> },
                 { option: 'دفعتين', value: 'two-installments', imgSrc: <CreditCardIcon className="w-5 h-5" /> },
@@ -1451,59 +1463,234 @@ const arabicRegionMap: { [key: string]: string } = {
                   </div>
                 </label>
               ))}
-              
-              {/* Conditional Promissory Note Upload */}
-              {formData.PaymentMethod !== 'cash' && (
-                <div className="mt-2 p-3 bg-orange-50 border border-orange-200 rounded-lg">
-                  <label htmlFor="orderDocument" className="text-xs font-semibold text-orange-800 flex items-center gap-1 mb-2">
-                    <span className="text-red-500">*</span>
-                    رفع ملف سند الأمر
-                  </label>
-                  <div className="flex flex-col gap-2">
-                    <input
-                      type="file"
-                      id="orderDocument"
-                      ref={fileInputRefs['orderDocument']}
-                      className="hidden"
-                      accept="application/pdf,image/jpeg,image/png"
-                      onChange={(e) => handleFileChange(e, 'orderDocument')}
-                    />
-                    <button
-                      type="button"
-                      disabled={isSubmitting}
-                      className={`w-full flex items-center justify-center gap-2 px-3 py-1.5 rounded text-xs font-medium transition duration-200 ${
-                        isUploading['orderDocument']
-                          ? 'bg-gray-300 text-gray-500 cursor-wait'
-                          : 'bg-orange-600 text-white hover:bg-orange-700 shadow-sm'
-                      }`}
-                      onClick={() => handleButtonClick('orderDocument')}
-                    >
-                      {isUploading['orderDocument'] ? (
-                        <>
-                          <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white"></div>
-                          <span>جاري الرفع...</span>
-                        </>
-                      ) : (
-                        <>
-                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
-                          <span>اختر ملف سند الأمر</span>
-                        </>
-                      )}
-                    </button>
-                    {fileUploaded['orderDocument'] && (
-                       <p className="text-orange-700 text-xs text-center font-medium">✓ تم رفع السند بنجاح</p>
-                    )}
-                    {errors['orderDocument'] && <p className="text-red-500 text-xs text-center font-medium">{errors['orderDocument']}</p>}
-                  </div>
-                </div>
-              )}
             </div>
 
-            {/* Left Side: Invoice Amounts */}
-            <div className="lg:w-2/3 bg-gray-50/80 rounded-lg p-4 border border-gray-200">
-              <h3 className="text-xs font-semibold text-gray-500 uppercase mb-3 pb-2 border-b border-gray-200">ملخص المبالغ</h3>
+            {/* Step 2 (Middle): Attachments */}
+            <div className="lg:col-span-4 flex flex-col gap-3">
+              <h3 className="text-xs font-semibold text-gray-500 uppercase flex items-center gap-1.5">
+                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-800 text-white text-[11px] font-bold">2</span>
+                المرفقات
+              </h3>
+
+              {[
+                {
+                  key: 'contract' as const,
+                  label: 'ملف الفاتورة',
+                  required: true,
+                  badge: 'استخراج ذكي AI',
+                  subtext: 'اسحب الملف هنا أو اضغط للرفع (PDF, JPG, PNG)',
+                  defaultFileName: 'invoice.pdf',
+                  uploadedNote: justExtracted ? 'تم استخراج المبالغ بنجاح' : 'تم الاستخراج والحفظ',
+                  show: true,
+                },
+                {
+                  key: 'orderDocument' as const,
+                  label: 'ملف سند الأمر',
+                  required: true,
+                  subtext: 'اسحب الملف هنا أو اضغط للرفع (PDF, JPG, PNG)',
+                  defaultFileName: 'promissory-note.pdf',
+                  uploadedNote: 'مرفق جاهز',
+                  show: formData.PaymentMethod !== 'cash',
+                },
+                {
+                  key: 'transferReceipt' as const,
+                  label: 'إيصال الحوالة (المبلغ المدفوع)',
+                  required: true,
+                  badge: 'استخراج ذكي AI',
+                  subtext: 'اسحب الإيصال هنا أو اضغط للرفع (PDF, JPG, PNG)',
+                  defaultFileName: 'transfer-receipt.pdf',
+                  uploadedNote: justExtractedReceipt ? 'تم استخراج المبلغ المدفوع بنجاح' : 'مرفق جاهز',
+                  show: formData.PaymentMethod !== 'cash',
+                },
+              ]
+                .filter((item) => item.show)
+                .map((item) => {
+                  const fileUrl = formData[item.key];
+                  const isItemUploaded = !!fileUrl || fileUploaded[item.key];
+                  const isBusy =
+                    isUploading[item.key] ||
+                    (item.key === 'contract' && isExtractingAmount) ||
+                    (item.key === 'transferReceipt' && isExtractingReceipt);
+                  const isHighlighted =
+                    (item.key === 'contract' && justExtracted) ||
+                    (item.key === 'transferReceipt' && justExtractedReceipt);
+
+                  return (
+                    <div key={item.key} className="flex flex-col gap-1">
+                      <input
+                        type="file"
+                        id={item.key}
+                        ref={fileInputRefs[item.key]}
+                        className="hidden"
+                        accept="application/pdf,image/jpeg,image/png"
+                        onChange={(e) => handleFileChange(e, item.key)}
+                      />
+
+                      {isItemUploaded && !isBusy ? (
+                        /* Modern Filled File Card */
+                        <div
+                          className={`group relative flex items-center gap-3 p-3 rounded-xl bg-white border transition-all duration-300 ${
+                            isHighlighted
+                              ? 'border-teal-500 ring-2 ring-teal-500/20 shadow-sm'
+                              : 'border-gray-200 hover:border-teal-300 shadow-[0_1px_2px_rgba(0,0,0,0.03)]'
+                          }`}
+                        >
+                          {/* File Icon */}
+                          <div className="w-10 h-10 rounded-xl bg-teal-50 border border-teal-100 text-teal-700 flex items-center justify-center shrink-0 relative">
+                            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                            </svg>
+                            <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center ring-2 ring-white">
+                              <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
+                              </svg>
+                            </span>
+                          </div>
+
+                          {/* Title & Filename */}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs font-bold text-gray-800">{item.label}</span>
+                              {item.required && <span className="text-red-500 text-xs leading-none">*</span>}
+                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                                {item.uploadedNote}
+                              </span>
+                            </div>
+                            <p
+                              dir="ltr"
+                              className="text-[11px] text-gray-500 truncate text-right mt-0.5 font-mono"
+                              title={uploadedFileNames[item.key] || item.defaultFileName}
+                            >
+                              {uploadedFileNames[item.key] || item.defaultFileName}
+                            </p>
+                          </div>
+
+                          {/* Compact Icon Actions */}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {fileUrl && (
+                              <a
+                                href={fileUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="عرض الملف"
+                                className="w-8 h-8 rounded-lg border border-gray-200 bg-gray-50/70 text-gray-600 hover:bg-teal-50 hover:text-teal-700 hover:border-teal-300 flex items-center justify-center transition-colors"
+                              >
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                                </svg>
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isSubmitting || isBusy}
+                              onClick={() => handleButtonClick(item.key)}
+                              title="تغيير الملف"
+                              className="w-8 h-8 rounded-lg border border-gray-200 bg-gray-50/70 text-gray-600 hover:bg-teal-50 hover:text-teal-700 hover:border-teal-300 flex items-center justify-center transition-colors"
+                            >
+                              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                              </svg>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        /* Modern Empty Dropzone Card */
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => !isSubmitting && !isBusy && handleButtonClick(item.key)}
+                          onKeyDown={(e) => {
+                            if ((e.key === 'Enter' || e.key === ' ') && !isSubmitting && !isBusy) {
+                              e.preventDefault();
+                              handleButtonClick(item.key);
+                            }
+                          }}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (!isSubmitting && !isBusy && e.dataTransfer?.files?.length) {
+                              handleFileChange({ target: { files: e.dataTransfer.files } } as any, item.key);
+                            }
+                          }}
+                          className={`group flex items-center gap-3 p-3.5 rounded-xl border border-dashed transition-all duration-200 select-none ${
+                            isBusy
+                              ? 'bg-teal-50/50 border-teal-400 cursor-wait'
+                              : errors[item.key]
+                                ? 'bg-red-50/30 border-red-300 hover:border-red-400 cursor-pointer'
+                                : 'bg-white border-gray-300 hover:border-teal-600 hover:bg-teal-50/30 cursor-pointer'
+                          }`}
+                        >
+                          {/* Cloud Upload Icon Badge */}
+                          <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                            isBusy
+                              ? 'bg-teal-100 text-teal-700'
+                              : 'bg-gray-100 text-gray-500 group-hover:bg-teal-100 group-hover:text-teal-700'
+                          }`}>
+                            {isBusy ? (
+                              <div className="animate-spin rounded-full h-4 w-4 border-2 border-teal-700 border-t-transparent"></div>
+                            ) : (
+                              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                              </svg>
+                            )}
+                          </div>
+
+                          {/* Label & Hint */}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs font-bold text-gray-800 group-hover:text-teal-900 transition-colors">
+                                {item.label}
+                              </span>
+                              {item.required && <span className="text-red-500 text-xs leading-none">*</span>}
+                              {item.badge && (
+                                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-teal-50 text-teal-700 border border-teal-200/80">
+                                  {item.badge}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-gray-400 mt-0.5 truncate">
+                              {isBusy
+                                ? (item.key === 'contract' && isExtractingAmount) ||
+                                  (item.key === 'transferReceipt' && isExtractingReceipt)
+                                  ? 'جاري قراءة واستخراج المبلغ بالذكاء الاصطناعي...'
+                                  : 'جاري رفع الملف...'
+                                : item.subtext}
+                            </p>
+                          </div>
+
+                          {/* Subtle Upload Arrow Indicator */}
+                          {!isBusy && (
+                            <div className="text-gray-400 group-hover:text-teal-700 group-hover:-translate-y-0.5 transition-all shrink-0">
+                              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                              </svg>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {errors[item.key] && (
+                        <p className="text-red-500 text-[11px] font-medium px-1">{errors[item.key]}</p>
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+
+            {/* Step 3 (Left): Final Invoice Amounts */}
+            <div className="lg:col-span-5 bg-gray-50/80 rounded-lg p-4 border border-gray-200">
+              <h3 className="text-xs font-semibold text-gray-500 uppercase mb-3 pb-2 border-b border-gray-200 flex items-center gap-1.5">
+                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-800 text-white text-[11px] font-bold">3</span>
+                الفاتورة النهائية وملخص المبالغ
+              </h3>
               
               <div className="flex flex-col gap-3">
+                <p className="text-[11px] font-semibold text-gray-400">قيمة العقد (الفاتورة)</p>
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <label className="text-xs sm:text-sm font-medium text-gray-700 sm:w-2/5">المبلغ (بدون ضريبة)</label>
                   <div className="sm:w-3/5">
@@ -1514,22 +1701,26 @@ const arabicRegionMap: { [key: string]: string } = {
                         name="AmountWithoutTax"
                         value={formData.AmountWithoutTax || ''}
                         onChange={(e) => {
-                          const val = e.target.value;
+                          const val = sanitizeDecimalInput(e.target.value);
                           const withoutTax = Number(val) || 0;
                           const tax = Number(formData.TaxAmount) || 0;
                           const total = withoutTax + tax;
                           setFormData(prev => ({ 
                             ...prev, 
                             AmountWithoutTax: val, 
-                            Total: total > 0 ? total : ''
+                            Total: total > 0 ? total : '',
+                            Remaining: (total > 0 ? total : 0) - (Number(prev.Paid) || 0),
                           }));
                         }}
                         placeholder="0.00"
-                        className="w-full p-2.5 pl-12 border border-gray-300 bg-white rounded-md text-left text-sm text-gray-800 focus:border-teal-500 focus:ring-1 focus:ring-teal-500 transition-colors"
+                        className={`w-full p-2.5 pl-12 border ${
+                          errors.AmountWithoutTax ? 'border-red-400 bg-red-50' : 'border-gray-300 bg-white'
+                        } rounded-md text-left text-sm text-gray-800 focus:border-teal-500 focus:ring-1 focus:ring-teal-500 transition-colors`}
                         style={{direction: 'ltr'}}
                       />
                       <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs font-semibold">SAR</span>
                     </div>
+                    {errors.AmountWithoutTax && <p className="text-red-500 text-xs mt-1 font-medium">{errors.AmountWithoutTax}</p>}
                   </div>
                 </div>
 
@@ -1543,22 +1734,26 @@ const arabicRegionMap: { [key: string]: string } = {
                         name="TaxAmount"
                         value={formData.TaxAmount || ''}
                         onChange={(e) => {
-                          const val = e.target.value;
+                          const val = sanitizeDecimalInput(e.target.value);
                           const withoutTax = Number(formData.AmountWithoutTax) || 0;
                           const tax = Number(val) || 0;
                           const total = withoutTax + tax;
                           setFormData(prev => ({ 
                             ...prev, 
                             TaxAmount: val, 
-                            Total: total > 0 ? total : ''
+                            Total: total > 0 ? total : '',
+                            Remaining: (total > 0 ? total : 0) - (Number(prev.Paid) || 0),
                           }));
                         }}
                         placeholder="0.00"
-                        className="w-full p-2.5 pl-12 border border-gray-300 bg-white rounded-md text-left text-sm text-gray-800 focus:border-teal-500 focus:ring-1 focus:ring-teal-500 transition-colors"
+                        className={`w-full p-2.5 pl-12 border ${
+                          errors.TaxAmount ? 'border-red-400 bg-red-50' : 'border-gray-300 bg-white'
+                        } rounded-md text-left text-sm text-gray-800 focus:border-teal-500 focus:ring-1 focus:ring-teal-500 transition-colors`}
                         style={{direction: 'ltr'}}
                       />
                       <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs font-semibold">SAR</span>
                     </div>
+                    {errors.TaxAmount && <p className="text-red-500 text-xs mt-1 font-medium">{errors.TaxAmount}</p>}
                   </div>
                 </div>
 
@@ -1584,45 +1779,139 @@ const arabicRegionMap: { [key: string]: string } = {
                   </div>
                 </div>
 
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <label className="text-xs sm:text-sm font-medium text-gray-700 sm:w-2/5">المبلغ المدفوع</label>
-                  <div className="sm:w-3/5">
-                    <div className="relative">
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        name="Paid"
-                        value={formData.Paid}
-                        onChange={handleFormChange}
-                        placeholder="0.00"
-                        className={`w-full p-2.5 pl-12 border ${
-                          errors.Paid ? 'border-red-400 bg-red-50' : 'border-gray-300 bg-white'
-                        } rounded-md text-left text-sm text-gray-800 focus:border-teal-500 focus:ring-1 focus:ring-teal-500 transition-colors`}
-                        style={{direction: 'ltr'}}
-                      />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs font-semibold">SAR</span>
+                <div className="pt-3 mt-1 border-t border-gray-200 flex flex-col gap-3">
+                  <p className="text-[11px] font-semibold text-gray-400">السداد والمتبقي</p>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <label className="text-xs sm:text-sm font-medium text-gray-700 sm:w-2/5">
+                      {formData.PaymentMethod !== 'cash' ? 'المبلغ المدفوع (الدفعة الأولى)' : 'المبلغ المدفوع'}
+                    </label>
+                    <div className="sm:w-3/5">
+                      <div className="relative">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          name="Paid"
+                          value={formData.Paid}
+                          onChange={handleFormChange}
+                          placeholder="0.00"
+                          className={`w-full p-2.5 pl-12 border ${
+                            errors.Paid ? 'border-red-400 bg-red-50' : 'border-gray-300 bg-white'
+                          } rounded-md text-left text-sm text-gray-800 focus:border-teal-500 focus:ring-1 focus:ring-teal-500 transition-colors`}
+                          style={{direction: 'ltr'}}
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs font-semibold">SAR</span>
+                      </div>
+                      {errors.Paid && <p className="text-red-500 text-xs mt-1 font-medium">{errors.Paid}</p>}
                     </div>
-                    {errors.Paid && <p className="text-red-500 text-xs mt-1 font-medium">{errors.Paid}</p>}
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <label className="text-xs sm:text-sm font-medium text-gray-500 sm:w-2/5">المبلغ المتبقي</label>
+                    <div className="sm:w-3/5">
+                      <div className="relative">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          name="Remaining"
+                          value={formData.Remaining}
+                          readOnly
+                          className="w-full p-2.5 pl-12 border border-gray-300 bg-gray-100 rounded-md text-left text-sm text-gray-600 cursor-not-allowed"
+                          style={{direction: 'ltr'}}
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs font-semibold">SAR</span>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <label className="text-xs sm:text-sm font-medium text-gray-500 sm:w-2/5">المبلغ المتبقي</label>
-                  <div className="sm:w-3/5">
-                    <div className="relative">
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        name="Remaining"
-                        value={formData.Remaining}
-                        readOnly
-                        className="w-full p-2.5 pl-12 border border-gray-300 bg-gray-100 rounded-md text-left text-sm text-gray-600 cursor-not-allowed"
-                        style={{direction: 'ltr'}}
-                      />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs font-semibold">SAR</span>
+                {formData.PaymentMethod !== 'cash' && (
+                  <div className="pt-3 mt-1 border-t border-gray-200 flex flex-col gap-3">
+                    <p className="text-[11px] font-semibold text-amber-700">الضمان ورسوم سند لأمر</p>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <label className="text-xs sm:text-sm font-medium text-gray-700 sm:w-2/5">
+                        مبلغ التأمين <span className="text-red-500">*</span>
+                      </label>
+                      <div className="sm:w-3/5">
+                        <div className="relative">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            name="InsuranceAmount"
+                            value={formData.InsuranceAmount ?? ''}
+                            onChange={handleFormChange}
+                            placeholder="0.00"
+                            className={`w-full p-2.5 pl-12 border ${
+                              errors.InsuranceAmount ? 'border-red-400 bg-red-50' : 'border-gray-300 bg-white'
+                            } rounded-md text-left text-sm text-gray-800 focus:border-teal-500 focus:ring-1 focus:ring-teal-500 transition-colors`}
+                            style={{direction: 'ltr'}}
+                          />
+                          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs font-semibold">SAR</span>
+                        </div>
+                        {errors.InsuranceAmount && <p className="text-red-500 text-xs mt-1 font-medium">{errors.InsuranceAmount}</p>}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <label className="text-xs sm:text-sm font-medium text-gray-700 sm:w-2/5">قيمة سند لأمر</label>
+                      <div className="sm:w-3/5">
+                        <div className={`relative flex items-center bg-white border ${
+                          errors.PromissoryNoteAmount ? 'border-red-400 bg-red-50' : 'border-gray-300'
+                        } rounded-md h-[42px] overflow-hidden focus-within:ring-1 focus-within:ring-teal-500 focus-within:border-teal-500 transition-colors`}>
+                          <div className="relative flex-1 min-w-0 h-full">
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              name="PromissoryNoteAmount"
+                              value={formData.PromissoryNoteAmount ?? 100}
+                              onChange={handleFormChange}
+                              placeholder="100"
+                              className="w-full h-full bg-transparent border-none px-3 pl-12 text-left text-sm text-gray-800 outline-none focus:ring-0"
+                              style={{direction: 'ltr'}}
+                            />
+                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs font-semibold pointer-events-none">SAR</span>
+                          </div>
+                          <div className="flex items-stretch h-full border-r border-gray-300 shrink-0 bg-gray-50/80">
+                            {[
+                              { val: 100, label: '100 ريال' },
+                              { val: 0, label: '0 ريال' },
+                            ].map((opt, idx) => {
+                              const isActive =
+                                formData.PromissoryNoteAmount !== '' &&
+                                formData.PromissoryNoteAmount !== undefined &&
+                                Number(formData.PromissoryNoteAmount) === opt.val;
+                              return (
+                                <button
+                                  key={opt.val}
+                                  type="button"
+                                  onClick={() => {
+                                    setFormData((prev) => ({ ...prev, PromissoryNoteAmount: opt.val }));
+                                    if (errors.PromissoryNoteAmount) {
+                                      setErrors((prev) => {
+                                        const next = { ...prev };
+                                        delete next.PromissoryNoteAmount;
+                                        return next;
+                                      });
+                                    }
+                                  }}
+                                  className={`h-full px-3 shrink-0 flex items-center justify-center text-center text-xs font-bold transition-all cursor-pointer select-none whitespace-nowrap ${
+                                    idx > 0 ? 'border-r border-gray-300' : ''
+                                  } ${
+                                    isActive
+                                      ? 'bg-teal-700 text-white font-extrabold shadow-inner'
+                                      : 'text-teal-800 hover:bg-teal-100/80 hover:text-teal-900'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        {errors.PromissoryNoteAmount && <p className="text-red-500 text-xs mt-1 font-medium">{errors.PromissoryNoteAmount}</p>}
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
               </div>
             </div>

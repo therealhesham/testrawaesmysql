@@ -74,6 +74,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       taxAmount: bodyTaxAmount, 
       contract: bodyContract, 
       orderDocument: bodyOrderDocument, 
+      transferReceipt: bodyTransferReceipt,
+      insuranceAmount: bodyInsuranceAmount,
+      promissoryNoteAmount: bodyPromissoryNoteAmount,
       paymentMethod: bodyPaymentMethod 
     } = req.body;
     if (!orderId) {
@@ -130,6 +133,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             TaxAmount: taxCalc,
             ...(bodyContract ? { contract: bodyContract } : {}),
             ...(bodyOrderDocument ? { orderDocument: bodyOrderDocument } : {}),
+            ...(bodyTransferReceipt ? { transferReceipt: bodyTransferReceipt } : {}),
+            ...(bodyInsuranceAmount !== undefined && bodyInsuranceAmount !== null && bodyInsuranceAmount !== ''
+              ? { InsuranceAmount: Number(bodyInsuranceAmount) }
+              : {}),
+            ...(bodyPromissoryNoteAmount !== undefined && bodyPromissoryNoteAmount !== null && bodyPromissoryNoteAmount !== ''
+              ? { PromissoryNoteAmount: Number(bodyPromissoryNoteAmount) }
+              : {}),
             ...(bodyPaymentMethod ? { 
               PaymentMethod: bodyPaymentMethod,
               ...(installmentsCalc !== undefined ? { Installments: installmentsCalc } : {}),
@@ -292,6 +302,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             TaxAmount: taxCalc,
             ...(bodyContract ? { contract: bodyContract } : {}),
             ...(bodyOrderDocument ? { orderDocument: bodyOrderDocument } : {}),
+            ...(bodyTransferReceipt ? { transferReceipt: bodyTransferReceipt } : {}),
+            ...(bodyInsuranceAmount !== undefined && bodyInsuranceAmount !== null && bodyInsuranceAmount !== ''
+              ? { InsuranceAmount: Number(bodyInsuranceAmount) }
+              : {}),
+            ...(bodyPromissoryNoteAmount !== undefined && bodyPromissoryNoteAmount !== null && bodyPromissoryNoteAmount !== ''
+              ? { PromissoryNoteAmount: Number(bodyPromissoryNoteAmount) }
+              : {}),
             ...(bodyPaymentMethod ? { 
               PaymentMethod: bodyPaymentMethod,
               ...(installmentsCalc !== undefined ? { Installments: installmentsCalc } : {}),
@@ -406,6 +423,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       taxAmount: bodyTaxAmount, 
       contract: bodyContract, 
       orderDocument: bodyOrderDocument, 
+      transferReceipt: bodyTransferReceipt,
+      insuranceAmount: bodyInsuranceAmount,
+      promissoryNoteAmount: bodyPromissoryNoteAmount,
       paymentMethod: bodyPaymentMethod 
     } = req.body;
     if (!orderId) {
@@ -466,6 +486,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           TaxAmount: taxCalc,
           ...(bodyContract ? { contract: bodyContract } : {}),
           ...(bodyOrderDocument ? { orderDocument: bodyOrderDocument } : {}),
+          ...(bodyTransferReceipt ? { transferReceipt: bodyTransferReceipt } : {}),
+          ...(bodyInsuranceAmount !== undefined && bodyInsuranceAmount !== null && bodyInsuranceAmount !== ''
+            ? { InsuranceAmount: Number(bodyInsuranceAmount) }
+            : {}),
+          ...(bodyPromissoryNoteAmount !== undefined && bodyPromissoryNoteAmount !== null && bodyPromissoryNoteAmount !== ''
+            ? { PromissoryNoteAmount: Number(bodyPromissoryNoteAmount) }
+            : {}),
           ...(bodyPaymentMethod ? { 
             PaymentMethod: bodyPaymentMethod,
             ...(installmentsCalc !== undefined ? { Installments: installmentsCalc } : {}),
@@ -583,6 +610,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         });
       } catch (err) {
         console.error("Error creating logs in PUT accounting edit:", err);
+      }
+
+      // إذا لم يكن هناك مبلغ مسبق وأضيف مبلغ مالي الآن، أرسل إشعار الترحيل المحاسبي
+      if (oldTotal <= 0 && newTotal > 0) {
+        try {
+          await sendAccountingReviewNotification(Number(orderId), (res.socket as any)?.server?.io);
+        } catch (notifErr) {
+          console.error("Error sending accounting notification in PUT:", notifErr);
+        }
       }
 
       return res.status(200).json({

@@ -484,10 +484,12 @@ export default async function handler(
       // Sorting
       if (!sortKey || sortKey === 'id' || sortKey === 'default') {
         filteredWorkers.sort((a: any, b: any) => {
-          const priorityA = getWorkerPriority(a);
-          const priorityB = getWorkerPriority(b);
-          if (priorityA !== priorityB) {
-            return priorityA - priorityB;
+          if (section !== 'permanent') {
+            const priorityA = getWorkerPriority(a);
+            const priorityB = getWorkerPriority(b);
+            if (priorityA !== priorityB) {
+              return priorityA - priorityB;
+            }
           }
           const dateA = a.deparatureHousingDate ? new Date(a.deparatureHousingDate).getTime() : 0;
           const dateB = b.deparatureHousingDate ? new Date(b.deparatureHousingDate).getTime() : 0;
