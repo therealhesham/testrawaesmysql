@@ -11,7 +11,7 @@ import {
   HomeIcon,
   LogoutIcon,
 } from "../../../components/icons";
-import { FaCog, FaChevronDown, FaHotel, FaFirstOrderAlt, FaPersonBooth, FaEnvelope, FaDailymotion, FaBuilding, FaEnvelopeOpen, FaExclamationTriangle, FaPlane, FaEye, FaGlobe, FaUserTie, FaFemale, FaExchangeAlt } from "react-icons/fa";
+import { FaCog, FaChevronDown, FaHotel, FaFirstOrderAlt, FaPersonBooth, FaEnvelope, FaDailymotion, FaBuilding, FaEnvelopeOpen, FaExclamationTriangle, FaPlane, FaEye, FaGlobe, FaUserTie, FaFemale, FaUsers, FaExchangeAlt } from "react-icons/fa";
 import { jwtDecode } from "jwt-decode";
 import { useSidebar } from "utils/sidebarcontext";
 import { AlertOutlined, BellFilled, BellOutlined, DollarCircleFilled, FileWordOutlined, MessageOutlined, NotificationFilled, NotificationOutlined } from "@ant-design/icons";
@@ -82,13 +82,11 @@ const menuItems: MenuItem[] = [
   },
   {
     id: 4,
-    label: " العاملات",
-    icon: FaFemale,
+    label: "العمالة",
+    icon: FaUsers,
     subItems: [
-      { id: 41, label: "قائمة العاملات", link: "/admin/fulllist" },
-      { id: 42, label: "العاملات المتاحات", link: "/admin/availablelist" },
-      { id: 43, label: "العاملات المحجوزات", link: "/admin/bookedlist" },
-
+      { id: 41, label: "عمالة نسائية", link: "/admin/fulllist" },
+      { id: 42, label: "عمالة رجالية", link: "/admin/male-workers" },
     ],
   },
   {

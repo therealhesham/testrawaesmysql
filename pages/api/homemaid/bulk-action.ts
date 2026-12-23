@@ -1,0 +1,177 @@
+import type { NextApiRequest, NextApiResponse } from 'next';
+import prisma from 'lib/prisma';
+import { jwtDecode } from 'jwt-decode';
+
+function getAuthToken(req: NextApiRequest): string | null {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const t = authHeader.slice(7).trim();
+    if (t) return t;
+  }
+  const cookieHeader = req.headers.cookie;
+  if (cookieHeader) {
+    const cookies: Record<string, string> = {};
+    cookieHeader.split(';').forEach((part) => {
+      const idx = part.indexOf('=');
+      if (idx > 0) {
+        const k = part.slice(0, idx).trim();
+        const v = part.slice(idx + 1).trim();
+        try {
+          cookies[k] = decodeURIComponent(v);
+        } catch {
+          cookies[k] = v;
+        }
+      }
+    });
+    return cookies.authToken || cookies.token || null;
+  }
+  return null;
+}
+
+export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  if (req.method !== 'POST') {
+    return res.status(405).json({ message: 'Method Not Allowed' });
+  }
+
+  try {
+    const rawToken = getAuthToken(req);
+    if (!rawToken) {
+      return res.status(401).json({ message: 'غير مصرح بالوصول' });
+    }
+
+    let userId: number | null = null;
+    try {
+      const decoded = jwtDecode(rawToken) as any;
+      userId = decoded?.id ? Number(decoded.id) : null;
+    } catch {
+      return res.status(401).json({ message: 'جلسة غير صالحة' });
+    }
+
+    const { action, ids } = req.body as {
+      action?: 'approve' | 'unapprove' | 'delete';
+      ids?: Array<number | string>;
+    };
+
+    if (!action || !['approve', 'unapprove', 'delete'].includes(action)) {
+      return res.status(400).json({ message: 'إجراء غير صالح' });
+    }
+
+    const cleanIds = Array.from(
+      new Set((Array.isArray(ids) ? ids : []).map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0))
+    );
+
+    if (cleanIds.length === 0) {
+      return res.status(400).json({ message: 'يرجى تحديد سجل واحد على الأقل' });
+    }
+
+    if (action === 'approve' || action === 'unapprove') {
+      const isApproved = action === 'approve';
+      const updated = await prisma.homemaid.updateMany({
+        where: { id: { in: cleanIds } },
+        data: { isApproved },
+      });
+
+      if (userId) {
+        try {
+          await prisma.systemUserLogs.create({
+            data: {
+              userId,
+              actionType: 'update',
+              beneficiary: 'homemaid',
+              pageRoute: '/admin/fulllist',
+              action: isApproved
+                ? `اعتماد جماعي لعدد ${updated.count} من العمالة`
+                : `إلغاء اعتماد جماعي لعدد ${updated.count} من العمالة`,
+              details: `المعرفات: ${cleanIds.join(', ')}`,
+            } as any,
+          });
+        } catch {}
+      }
+
+      return res.status(200).json({
+        success: true,
+        affected: updated.count,
+        message: isApproved
+          ? `تم اعتماد ${updated.count} سجل بنجاح`
+          : `تم إلغاء اعتماد ${updated.count} سجل بنجاح`,
+      });
+    }
+
+    // Delete action — enforce delete permission & protect workers with active orders
+    if (!userId) {
+      return res.status(403).json({ message: 'غير مصرح بالحذف' });
+    }
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      include: { role: true },
+    });
+    const perms = (user?.role?.permissions as any) || {};
+    const isOwner =
+      String(user?.role?.name || '').toLowerCase() === 'owner' ||
+      String(user?.role?.name || '') === 'مالك' ||
+      Boolean(user?.admin);
+    const canDelete = isOwner || Boolean(perms?.['إدارة العاملات']?.['حذف']);
+    if (!canDelete) {
+      return res.status(403).json({ message: 'لا تملك صلاحية الحذف' });
+    }
+
+    // Find which selected workers have active orders so we don't delete them
+    const workers = await prisma.homemaid.findMany({
+      where: { id: { in: cleanIds } },
+      select: {
+        id: true,
+        NewOrder: {
+          select: { bookingstatus: true },
+        },
+      },
+    });
+
+    const deletableIds: number[] = [];
+    const skippedIds: number[] = [];
+    for (const w of workers) {
+      const hasActiveOrder = w.NewOrder.some((o) => {
+        const st = String(o.bookingstatus || '').toLowerCase();
+        return st !== 'cancelled' && st !== 'rejected';
+      });
+      if (hasActiveOrder) {
+        skippedIds.push(w.id);
+      } else {
+        deletableIds.push(w.id);
+      }
+    }
+
+    let deletedCount = 0;
+    if (deletableIds.length > 0) {
+      const del = await prisma.homemaid.deleteMany({
+        where: { id: { in: deletableIds } },
+      });
+      deletedCount = del.count;
+
+      try {
+        await prisma.systemUserLogs.create({
+          data: {
+            userId,
+            actionType: 'delete',
+            beneficiary: 'homemaid',
+            pageRoute: '/admin/fulllist',
+            action: `حذف جماعي لعدد ${deletedCount} من العمالة`,
+            details: `المحذوفة: ${deletableIds.join(', ')}${skippedIds.length ? ` | المستثناة لوجود طلب نشط: ${skippedIds.join(', ')}` : ''}`,
+          } as any,
+        });
+      } catch {}
+    }
+
+    return res.status(200).json({
+      success: true,
+      affected: deletedCount,
+      skipped: skippedIds.length,
+      message:
+        skippedIds.length > 0
+          ? `تم حذف ${deletedCount} سجل، وتم استثناء ${skippedIds.length} سجل لارتباطها بطلبات نشطة`
+          : `تم حذف ${deletedCount} سجل بنجاح`,
+    });
+  } catch (error: any) {
+    console.error('Bulk homemaid action error:', error);
+    return res.status(500).json({ message: error?.message || 'حدث خطأ أثناء تنفيذ الإجراء الجماعي' });
+  }
+}

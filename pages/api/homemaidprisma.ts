@@ -1,20 +1,18 @@
 import '../../lib/loggers';
 
 import type { NextApiRequest, NextApiResponse } from "next";
-import { PrismaClient } from "@prisma/client";
+import prisma from "lib/prisma";
 import { jwtDecode } from "jwt-decode";
 import eventBus from "lib/eventBus";
-const prisma = new PrismaClient();
 
 export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse
 ) {
-  const { SponsorName, PassportNumber, Name, OrderId, age, page, perPage, contractType, sortBy, sortOrder, isReservedFilter, Country, office, phone, maritalstatus, isApprovedFilter, professionGender, professionId } = req.query;
-  console.log(req.query);
-  // Set the page size for pagination
-  const pageSize = parseInt(perPage as string, 10) || 10;
-  const pageNumber = parseInt(page as string, 10) || 1;
+  const { SponsorName, PassportNumber, Name, OrderId, age, page, perPage, contractType, sortBy, sortOrder, isReservedFilter, Country, office, phone, maritalstatus, isApprovedFilter, professionGender, professionId, genderMode } = req.query;
+  const isAll = String(perPage || '').toLowerCase() === 'all';
+  const pageSize = isAll ? 50000 : (parseInt(perPage as string, 10) || 10);
+  const pageNumber = isAll ? 1 : (parseInt(page as string, 10) || 1);
 
   // Build the filter object dynamically based on query parameters
   const filters: any = {};
@@ -115,9 +113,47 @@ export default async function handler(
   }
 
   // فلتر من إحصائيات fulllist: جنس المهنة (جدول professions) أو professionId
-  const MALE_PROFESSION_GENDERS = ['male', 'Male', 'MALE', 'm', 'M', 'ذكر'];
-  const FEMALE_PROFESSION_GENDERS = ['female', 'Female', 'FEMALE', 'f', 'F', 'أنثى', 'انثى'];
+  const MALE_PROFESSION_GENDERS = ['male', 'Male', 'MALE', 'm', 'M', 'ذكر', 'رجالي'];
+  const FEMALE_PROFESSION_GENDERS = ['female', 'Female', 'FEMALE', 'f', 'F', 'أنثى', 'انثى', 'نسائي'];
   const ALL_KNOWN_BIN_GENDERS = [...MALE_PROFESSION_GENDERS, ...FEMALE_PROFESSION_GENDERS];
+
+  // Page-level gender partition: 'female' (default legacy + explicit female) or 'male' (explicit male or male profession)
+  const genderModeVal = typeof genderMode === 'string' ? genderMode.toLowerCase() : '';
+  if (genderModeVal === 'male') {
+    const existingAnd = Array.isArray(filters.AND) ? filters.AND : [];
+    filters.AND = [
+      ...existingAnd,
+      {
+        OR: [
+          { gender: { in: MALE_PROFESSION_GENDERS } },
+          {
+            AND: [
+              { OR: [{ gender: null }, { gender: '' }] },
+              { profession: { gender: { in: MALE_PROFESSION_GENDERS } } },
+            ],
+          },
+        ],
+      },
+    ];
+  } else if (genderModeVal === 'female') {
+    const existingAnd = Array.isArray(filters.AND) ? filters.AND : [];
+    filters.AND = [
+      ...existingAnd,
+      {
+        NOT: {
+          OR: [
+            { gender: { in: MALE_PROFESSION_GENDERS } },
+            {
+              AND: [
+                { OR: [{ gender: null }, { gender: '' }] },
+                { profession: { gender: { in: MALE_PROFESSION_GENDERS } } },
+              ],
+            },
+          ],
+        },
+      },
+    ];
+  }
 
   const professionGenderVal = typeof professionGender === 'string' ? professionGender : '';
   if (professionGenderVal === 'male') {
@@ -167,56 +203,71 @@ export default async function handler(
 
   try {
     // Count total records for pagination (with contractType filter)
-    const totalRecords = await prisma.homemaid.count({
-      where: filters,
-    });
-    const totalPages = Math.ceil(totalRecords / pageSize);
-
-    // Count by contract type for tabs (total counts, independent of search filters)
-    // Remove contractType from filters for total counts
     const countFilters = { ...filters };
     delete countFilters.contractType;
-    
-    const recruitmentCount = await prisma.homemaid.count({
-      where: {
-        ...countFilters,
-        contractType: 'recruitment',
-      },
-    });
-    
-    const rentalCount = await prisma.homemaid.count({
-      where: {
-        ...countFilters,
-        contractType: 'rental',
-      },
-    });
 
-    // Fetch data with the filters and pagination
-    const homemaids = await prisma.homemaid.findMany({
-      include: {
-        office: {
-          select: {
-            office: true,
-            Country: true,
+    // Status tab counts for the active contractType + genderMode (ignoring isReserved/isApproved quick tabs)
+    const statusBaseFilters: any = { ...filters };
+    delete statusBaseFilters.NewOrder;
+    delete statusBaseFilters.NOT;
+    delete statusBaseFilters.isApproved;
+    if (genderModeVal === 'female') {
+      // keep genderMode filter inside AND
+    }
+
+    const [
+      totalRecords,
+      recruitmentCount,
+      rentalCount,
+      allStatusCount,
+      reservedStatusCount,
+      notApprovedStatusCount,
+      homemaids,
+    ] = await Promise.all([
+      prisma.homemaid.count({ where: filters }),
+      prisma.homemaid.count({ where: { ...countFilters, contractType: 'recruitment' } }),
+      prisma.homemaid.count({ where: { ...countFilters, contractType: 'rental' } }),
+      prisma.homemaid.count({ where: statusBaseFilters }),
+      prisma.homemaid.count({
+        where: {
+          ...statusBaseFilters,
+          NewOrder: { some: { bookingstatus: { notIn: ['cancelled', 'rejected'] } } },
+        },
+      }),
+      prisma.homemaid.count({
+        where: {
+          ...statusBaseFilters,
+          OR: [{ isApproved: false }, { isApproved: null }],
+        },
+      }),
+      prisma.homemaid.findMany({
+        include: {
+          office: {
+            select: {
+              office: true,
+              Country: true,
+            },
+          },
+          profession: {
+            select: {
+              name: true,
+              gender: true,
+            },
+          },
+          NewOrder: {
+            select: {
+              bookingstatus: true,
+            },
           },
         },
-        profession: {
-          select: {
-            name: true,
-            gender: true,
-          },
-        },
-        NewOrder: {
-          select: {
-            bookingstatus: true,
-          }
-        },
-      },
-      where: filters,
-      orderBy: orderBy,
-      skip: (pageNumber - 1) * pageSize,
-      take: pageSize,
-    });
+        where: filters,
+        orderBy: orderBy,
+        ...(isAll ? {} : { skip: (pageNumber - 1) * pageSize, take: pageSize }),
+      }),
+    ]);
+
+    const totalPages = isAll ? 1 : Math.max(1, Math.ceil(totalRecords / pageSize));
+    const availableStatusCount = Math.max(0, allStatusCount - reservedStatusCount);
 
     // نفس دالة homemaidinfo لاستخراج رابط الصورة من أي صيغة (object, array, string)
     const extractImageUrl = (value: any): string | null => {
@@ -307,11 +358,15 @@ try {
       totalCount: totalRecords,
       recruitment: recruitmentCount,
       rental: rentalCount,
+      statusCounts: {
+        all: allStatusCount,
+        available: availableStatusCount,
+        reserved: reservedStatusCount,
+        notApproved: notApprovedStatusCount,
+      },
     });
   } catch (error) {
     console.error("Error fetching data:", error);
     res.status(500).json({ error: "Error fetching data" });
-  } finally {
-    await prisma.$disconnect();
   }
 }
