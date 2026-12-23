@@ -10,6 +10,7 @@ import prisma from 'lib/prisma';
 import { getBookingQuotaWindow } from 'lib/bookingGenderQuota';
 import Layout from 'example/containers/Layout';
 import OfficeTimelineConfig from '../../components/admin/OfficeTimelineConfig';
+import OfficeFinancialConfig from '../../components/OfficeFinancialConfig';
 import {
   DndContext,
   closestCenter,
@@ -1319,7 +1320,7 @@ export default function SystemSettings({ id, permissions }: { id: number, permis
   return (
     <Layout>
     <div className={`${Styles['tajawal-regular']} min-h-screen bg-gradient-to-br from-gray-50 via-teal-50/30 to-gray-50 p-8`} dir="rtl">
-      <main className="max-w-6xl mx-auto">
+      <main className="w-full">
 
         {/* Header */}
         <div className="mb-8">
@@ -1853,62 +1854,17 @@ export default function SystemSettings({ id, permissions }: { id: number, permis
                 )}
 
                 {officeActiveTab === 'financial' && (
-                  <div className="bg-gray-50 rounded-xl p-8 border border-gray-200 max-w-2xl mx-auto shadow-inner">
-                    <h4 className="text-xl font-bold text-teal-900 mb-6 flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-teal-600"></span>
-                      الإعدادات المالية للمكتب
-                    </h4>
-                    <div className="space-y-6">
-                      <div>
-                        <label className="block text-sm font-semibold text-gray-700 mb-2">
-                          عمولة المكتب (دولار $)
-                        </label>
-                        <div className="relative">
-                          <input
-                            type="number"
-                            min="0"
-                            placeholder="مثال: 900"
-                            className="w-full border border-gray-300 rounded-lg pl-10 pr-4 py-3 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 font-medium text-left"
-                            value={financialForm.commission}
-                            onChange={(e) => setFinancialForm({ ...financialForm, commission: e.target.value })}
-                            dir="ltr"
-                          />
-                          <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-500 font-bold">
-                            $
-                          </div>
-                        </div>
-                        <p className="text-xs text-gray-500 mt-2 text-right">أدخل عمولة المكتب كرقم ثابت بالدولار ليتم احتسابها لاحقاً.</p>
-                      </div>
-                      <div className="pt-6 flex justify-end border-t border-gray-200">
-                        <button
-                          onClick={async () => {
-                            try {
-                              const res = await fetch('/api/offices/financial_settings', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ officeId: selectedExternalOffice.id, commission: financialForm.commission })
-                              });
-                              if (res.ok) {
-                                setSuccess('تم حفظ الإعدادات المالية بنجاح');
-                                setTimeout(() => setSuccess(null), 3000);
-                                setSelectedExternalOffice({ ...selectedExternalOffice, commission: financialForm.commission });
-                              } else {
-                                setError('فشل حفظ الإعدادات المالية');
-                                setTimeout(() => setError(null), 3000);
-                              }
-                            } catch (error) {
-                              setError('حدث خطأ أثناء الحفظ');
-                              setTimeout(() => setError(null), 3000);
-                            }
-                          }}
-                          className="bg-teal-700 text-white px-8 py-3 rounded-xl font-semibold hover:bg-teal-800 transition-all shadow-md hover:shadow-lg flex items-center gap-2"
-                        >
-                          <Save size={18} />
-                          حفظ التعديلات
-                        </button>
-                      </div>
-                    </div>
-                  </div>
+                  <OfficeFinancialConfig
+                    office={selectedExternalOffice}
+                    onSaved={({ commission, feeSettings }) => {
+                      setFinancialForm({ commission });
+                      setSelectedExternalOffice({
+                        ...selectedExternalOffice,
+                        commission,
+                        feeSettings,
+                      });
+                    }}
+                  />
                 )}
               </>
             )}

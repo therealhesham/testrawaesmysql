@@ -287,6 +287,7 @@ HomeMaid  homemaid[]
   musanadFinancialRecords MusanadFinancialRecord[] // Added relation to financial records
 language        String? @default("eng")
 commission      Decimal? @default(0)
+feeSettings     Json?
 customTimeline CustomTimeline?
 
 }
@@ -464,6 +465,9 @@ Installments Int?
   InsuranceAmount  Float?
   PromissoryNoteAmount Float?
   transferReceipt  String?   @db.VarChar(255)
+  isNamedWorker    Boolean?  @default(false)
+  workerFeeCategory String?  @db.VarChar(50)
+  officeFeeSnapshot Json?
   payments Payment[]
   notes String?
   foreignLaborApproval Boolean? @default(false)
@@ -1047,6 +1051,12 @@ model foreignOfficeFinancial {
   invoiceNumber  String?   @db.VarChar(255)
   officeId       Int
   office         offices   @relation(fields: [officeId], references: [id])
+  orderId        Int?
+  milestoneId    String?   @db.VarChar(120)
+  stageField     String?   @db.VarChar(100)
+  isJournalPosted Boolean  @default(false)
+  daftraJournalId String?  @db.VarChar(255)
+  journalPostedAt DateTime?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   debitSettlements  ForeignOfficeSettlement[] @relation("DebitSettlements")
@@ -1492,6 +1502,19 @@ model AccountSystemLogs  {
 
   @@index([actionClientId])
   @@index([actionUserId])
+}
+
+model OfficeFeeAgreementHistory {
+  id            Int       @id @default(autoincrement())
+  officeId      Int
+  feeSettings   Json
+  effectiveFrom DateTime  @default(now())
+  effectiveTo   DateTime?
+  changedBy     String?   @db.VarChar(255)
+  createdAt     DateTime  @default(now())
+
+  @@index([officeId])
+  @@index([effectiveFrom])
 }
 
 // Custom Timeline for specific offices

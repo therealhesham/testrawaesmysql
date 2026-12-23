@@ -11,6 +11,7 @@ import 'jspdf-autotable';
 import ExcelJS from 'exceljs';
 import { jwtDecode } from 'jwt-decode';
 import { RefreshIcon } from '@heroicons/react/outline';
+import { ChevronDown } from 'lucide-react';
 import SettlementModal from 'example/components/SettlementModal';
 import BulkAddRecordTab from 'example/components/BulkAddRecordTab';
 import ModernAddRecordModal from 'example/components/ModernAddRecordModal';
@@ -107,6 +108,10 @@ export default function ForeignOfficesFinancial() {
   const [financialRecords, setFinancialRecords] = useState<FinancialRecord[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
+  const PAGE_SIZE_STORAGE_KEY = 'foreign_offices_financial_page_size';
+  const [pageSize, setPageSize] = useState<string>('10');
+  const [pageSizeLoaded, setPageSizeLoaded] = useState(false);
+  const [overallTotals, setOverallTotals] = useState<{ debit: number; credit: number; balance: number } | null>(null);
   const [pagination, setPagination] = useState<PaginationData>({
     page: 1,
     limit: 10,
@@ -238,12 +243,13 @@ export default function ForeignOfficesFinancial() {
     setShowAlertModal(true);
   };
 
-  const fetchFinancialRecords = async (page = 1) => {
+  const fetchFinancialRecords = async (page = 1, limitOverride?: string) => {
     setLoadingData(true);
     try {
+      const effectiveLimit = limitOverride ?? pageSize;
       const params = new URLSearchParams({
-        page: page.toString(),
-        limit: pagination.limit.toString(),
+        page: effectiveLimit === 'all' ? '1' : page.toString(),
+        limit: effectiveLimit,
         sortOrder: 'asc',
         ...(filters.officeId && { officeId: filters.officeId }),
         ...(filters.fromDate && { fromDate: filters.fromDate }),
@@ -256,6 +262,15 @@ export default function ForeignOfficesFinancial() {
       const res = await axios.get(`/api/foreign-offices-financial?${params}`);
       setFinancialRecords(res.data.items || []);
       setPagination(res.data.pagination || pagination);
+      if (res.data.totals) {
+        setOverallTotals({
+          debit: Number(res.data.totals.debit || 0),
+          credit: Number(res.data.totals.credit || 0),
+          balance: Number(res.data.totals.balance || 0),
+        });
+      } else {
+        setOverallTotals(null);
+      }
       setDataError(null);
     } catch (err) {
       console.error('Failed to fetch financial records:', err);
@@ -263,6 +278,23 @@ export default function ForeignOfficesFinancial() {
     } finally {
       setLoadingData(false);
     }
+  };
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(PAGE_SIZE_STORAGE_KEY);
+      if (saved && ['10', '25', '50', '100', 'all'].includes(saved)) {
+        setPageSize(saved);
+      }
+    } catch {}
+    setPageSizeLoaded(true);
+  }, []);
+
+  const handlePageSizeChange = (newSize: string) => {
+    setPageSize(newSize);
+    try {
+      localStorage.setItem(PAGE_SIZE_STORAGE_KEY, newSize);
+    } catch {}
   };
 
   useEffect(() => {
@@ -274,8 +306,9 @@ export default function ForeignOfficesFinancial() {
   }, []);
 
   useEffect(() => {
-    fetchFinancialRecords(1);
-  }, [filters, searchTerm]);
+    if (!pageSizeLoaded) return;
+    fetchFinancialRecords(1, pageSize);
+  }, [filters, searchTerm, pageSize, pageSizeLoaded]);
 
   const fetchOffices = async () => {
     setLoadingOffices(true);
@@ -1336,6 +1369,28 @@ export default function ForeignOfficesFinancial() {
                       </span>
                     </button>
                   </div>
+
+                  {/* Page Size Selector (RTL-compliant, persisted in localStorage) */}
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="foreign-office-page-size" className="text-xs font-bold text-gray-600 whitespace-nowrap">
+                      عدد الأسطر:
+                    </label>
+                    <div className="relative">
+                      <select
+                        id="foreign-office-page-size"
+                        value={pageSize}
+                        onChange={(e) => handlePageSizeChange(e.target.value)}
+                        className="appearance-none bg-white border border-gray-300 rounded-md h-9 pr-3 pl-9 text-sm font-bold text-gray-700 hover:border-[#1A4D4F] focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/20 focus:border-[#1A4D4F] cursor-pointer"
+                      >
+                        <option value="10">10</option>
+                        <option value="25">25</option>
+                        <option value="50">50</option>
+                        <option value="100">100</option>
+                        <option value="all">الكل</option>
+                      </select>
+                      <ChevronDown className="w-4 h-4 pointer-events-none text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    </div>
+                  </div>
                   <div className="relative">
                     <input
                       type="text"
@@ -1573,16 +1628,16 @@ export default function ForeignOfficesFinancial() {
                       <tfoot className="sticky bottom-0 z-10">
                         <tr className="bg-[#1A4D4F] text-white font-bold shadow-[0_-2px_4px_rgba(0,0,0,0.1)]">
                           <td colSpan={6} className="p-4 text-center border-t-2 border-[#164044]">
-                            الإجمالي للصفحة الحالية
+                            الإجمالي العام (المتبقي الفعلي بعد الخصم)
                           </td>
                           <td className="p-4 text-center border-t-2 border-[#164044]">
-                            {renderDualCurrency(pageTotals.debit, 'text-white', 'text-white/80')}
+                            {renderDualCurrency(overallTotals ? overallTotals.debit : pageTotals.debit, 'text-white', 'text-white/80')}
                           </td>
                           <td className="p-4 text-center border-t-2 border-[#164044]">
-                            {renderDualCurrency(pageTotals.credit, 'text-white', 'text-white/80')}
+                            {renderDualCurrency(overallTotals ? overallTotals.credit : pageTotals.credit, 'text-white', 'text-white/80')}
                           </td>
                           <td className="p-4 text-center border-t-2 border-[#164044]">
-                            -
+                            {renderDualCurrency(overallTotals ? overallTotals.balance : (pageTotals.debit - pageTotals.credit), 'text-white', 'text-white/80')}
                           </td>
                           <td className="p-4 text-center border-t-2 border-[#164044]">
                           </td>
@@ -1666,7 +1721,22 @@ export default function ForeignOfficesFinancial() {
                             )}
                           </td>
                           <td className="p-4 text-center text-md border-b border-[#E0E0E0] bg-[#F7F8FA]">
-                            {record.description || '-'}
+                            {record.description ? (
+                              <div className="flex flex-col items-center gap-1">
+                                {String(record.description).split('\n').map((line, i) => (
+                                  <span
+                                    key={i}
+                                    className={
+                                      i > 0 && line.includes('تم تعديل تاريخ العقد')
+                                        ? 'text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-0.5 leading-snug'
+                                        : ''
+                                    }
+                                  >
+                                    {line}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : '-'}
                           </td>
                            <td className="p-4 text-center text-md border-b border-[#E0E0E0] bg-[#F7F8FA] whitespace-nowrap">
                             {record.debit > 0 ? (
@@ -1746,16 +1816,16 @@ export default function ForeignOfficesFinancial() {
                       <tr className="bg-[#1A4D4F] text-white font-bold shadow-[0_-2px_4px_rgba(0,0,0,0.1)]">
 
                         <td colSpan={filters.groupByInvoice ? 6 : 8} className="p-4 text-right border-t border-[#E0E0E0] pr-8">
-                          الإجمالي (المتبقي الفعلي بعد الخصم)
+                          الإجمالي العام (المتبقي الفعلي بعد الخصم)
                         </td>
                         <td className="p-4 text-center border-t border-[#E0E0E0] whitespace-nowrap">
-                          {renderDualCurrency(pageTotals.debit, 'text-white', 'text-white/80')}
+                          {renderDualCurrency(overallTotals ? overallTotals.debit : pageTotals.debit, 'text-white', 'text-white/80')}
                         </td>
                         <td className="p-4 text-center border-t border-[#E0E0E0] whitespace-nowrap">
-                          {renderDualCurrency(pageTotals.credit, 'text-white', 'text-white/80')}
+                          {renderDualCurrency(overallTotals ? overallTotals.credit : pageTotals.credit, 'text-white', 'text-white/80')}
                         </td>
                         <td className="p-4 text-center border-t border-[#E0E0E0] whitespace-nowrap">
-                          {renderDualCurrency(pageTotals.debit - pageTotals.credit, 'text-white', 'text-white/80')}
+                          {renderDualCurrency(overallTotals ? overallTotals.balance : (pageTotals.debit - pageTotals.credit), 'text-white', 'text-white/80')}
                         </td>
                         <td className="p-4 text-center border-t border-[#E0E0E0]"></td>
                       </tr>
@@ -1765,43 +1835,63 @@ export default function ForeignOfficesFinancial() {
                 )}
               </div>
 
-              {/* Pagination */}
-              {pagination.totalPages > 1 && (
-                <div className="flex justify-center items-center gap-2 p-6">
-                  <button
-                    onClick={() => handlePageChange(pagination.page - 1)}
-                    disabled={pagination.page === 1}
-                    className="px-3 py-2 bg-[#1A4D4F] text-white rounded-md text-md disabled:bg-gray-400 disabled:cursor-not-allowed hover:bg-[#164044]"
-                  >
-                    السابق
-                  </button>
-                  
-                  <div className="flex gap-1">
-                    {Array.from({ length: Math.min(5, pagination.totalPages) }, (_, i) => {
-                      const pageNum = i + 1;
-                      return (
-                        <button
-                          key={pageNum}
-                          onClick={() => handlePageChange(pageNum)}
-                          className={`px-3 py-2 rounded-md text-md ${
-                            pagination.page === pageNum
-                              ? 'bg-[#1A4D4F] text-white'
-                              : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
-                          }`}
-                        >
-                          {pageNum}
-                        </button>
-                      );
-                    })}
+              {/* Pagination & Count Summary */}
+              {pagination.total > 0 && (
+                <div className="flex flex-wrap justify-between items-center gap-4 px-6 py-4 border-t border-gray-200">
+                  <div className="text-sm text-gray-600 font-medium">
+                    {pageSize === 'all'
+                      ? `عرض الكل (${pagination.total} سجل)`
+                      : `عرض ${(pagination.page - 1) * pagination.limit + 1} إلى ${Math.min(
+                          pagination.page * pagination.limit,
+                          pagination.total
+                        )} من أصل ${pagination.total} سجل`}
                   </div>
-                  
-                  <button
-                    onClick={() => handlePageChange(pagination.page + 1)}
-                    disabled={pagination.page === pagination.totalPages}
-                    className="px-3 py-2 bg-[#1A4D4F] text-white rounded-md text-md disabled:bg-gray-400 disabled:cursor-not-allowed hover:bg-[#164044]"
-                  >
-                    التالي
-                  </button>
+
+                  {pagination.totalPages > 1 && (
+                    <div className="flex justify-center items-center gap-2">
+                      <button
+                        onClick={() => handlePageChange(pagination.page - 1)}
+                        disabled={pagination.page === 1}
+                        className="px-3 py-1.5 bg-[#1A4D4F] text-white rounded-md text-sm disabled:bg-gray-400 disabled:cursor-not-allowed hover:bg-[#164044] cursor-pointer"
+                      >
+                        السابق
+                      </button>
+
+                      <div className="flex gap-1">
+                        {(() => {
+                          const totalPages = pagination.totalPages;
+                          const current = pagination.page;
+                          const windowSize = 5;
+                          let start = Math.max(1, current - Math.floor(windowSize / 2));
+                          let end = Math.min(totalPages, start + windowSize - 1);
+                          start = Math.max(1, end - windowSize + 1);
+                          const pages: number[] = [];
+                          for (let p = start; p <= end; p++) pages.push(p);
+                          return pages.map((pageNum) => (
+                            <button
+                              key={pageNum}
+                              onClick={() => handlePageChange(pageNum)}
+                              className={`px-3 py-1.5 rounded-md text-sm cursor-pointer ${
+                                current === pageNum
+                                  ? 'bg-[#1A4D4F] text-white font-bold'
+                                  : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+                              }`}
+                            >
+                              {pageNum}
+                            </button>
+                          ));
+                        })()}
+                      </div>
+
+                      <button
+                        onClick={() => handlePageChange(pagination.page + 1)}
+                        disabled={pagination.page === pagination.totalPages}
+                        className="px-3 py-1.5 bg-[#1A4D4F] text-white rounded-md text-sm disabled:bg-gray-400 disabled:cursor-not-allowed hover:bg-[#164044] cursor-pointer"
+                      >
+                        التالي
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </section>

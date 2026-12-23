@@ -55,6 +55,7 @@ export async function notifyAccountingReviewers(params: {
   title: string;
   subject: string;
   message: string;
+  messageHtml?: string;
   rows: Array<{ label: string; value: string }>;
   accentColor?: string;
 }) {
@@ -148,7 +149,7 @@ export async function notifyAccountingReviewers(params: {
                          : ''
                      }
                      <h2 style="color: ${color}; text-align: center; border-bottom: 2px solid ${color}; padding-bottom: 10px;">${params.title}</h2>
-                     <p style="font-size: 15px; margin-bottom: 18px;">${params.message}</p>
+                     <div style="font-size: 14px; line-height: 1.8; margin-bottom: 18px;">${params.messageHtml || params.message}</div>
                      <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
                        ${rowsHtml}
                      </table>

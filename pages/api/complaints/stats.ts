@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import prisma from 'lib/prisma';
+import { attachComplaintUsers } from 'lib/complaintUsersHelper';
 import { jwtDecode } from 'jwt-decode';
 
 /**
@@ -94,7 +95,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     // آخر الشكاوى
-    const recentComplaints = await prisma.complaint.findMany({
+    const rawRecentComplaints = await prisma.complaint.findMany({
       where: canManageComplaints ? {} : { createdById: userId },
       take: 5,
       orderBy: { createdAt: 'desc' },
@@ -103,13 +104,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         title: true,
         status: true,
         createdAt: true,
-        createdBy: {
-          select: {
-            username: true
-          }
-        }
+        createdById: true,
+        assignedToId: true,
       }
     });
+    const recentComplaints = (await attachComplaintUsers(rawRecentComplaints)).map((c) => ({
+      id: c.id,
+      title: c.title,
+      status: c.status,
+      createdAt: c.createdAt,
+      createdBy: { username: c.createdBy.username },
+    }));
 
     return res.status(200).json({
       success: true,

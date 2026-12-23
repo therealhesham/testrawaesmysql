@@ -22,9 +22,11 @@ export default function AccountingReviewPage() {
   const [expenses, setExpenses] = useState<any[]>([]);
   const [loadingExpenses, setLoadingExpenses] = useState(true);
   const [activeTab, setActiveTab] = useState<'pending' | 'posted'>('pending');
-  const [subTab, setSubTab] = useState<'contracts' | 'expenses' | 'feeds'>('contracts');
+  const [subTab, setSubTab] = useState<'contracts' | 'expenses' | 'feeds' | 'foreign_offices'>('contracts');
   const [feeds, setFeeds] = useState<any[]>([]);
   const [installmentPayments, setInstallmentPayments] = useState<any[]>([]);
+  const [foreignOfficeFees, setForeignOfficeFees] = useState<any[]>([]);
+  const [loadingForeignOfficeFees, setLoadingForeignOfficeFees] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
@@ -227,6 +229,7 @@ export default function AccountingReviewPage() {
           fetchOrders();
           fetchExpenses();
           fetchInstallmentPayments();
+          fetchForeignOfficeFees();
           fetchDaftraData();
         } else {
           router.push('/admin/login');
@@ -268,6 +271,18 @@ export default function AccountingReviewPage() {
       setInstallmentPayments(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
       console.error('Error fetching installment payments:', err);
+    }
+  };
+
+  const fetchForeignOfficeFees = async () => {
+    setLoadingForeignOfficeFees(true);
+    try {
+      const res = await axios.get('/api/admin/foreign-office-fees-for-accounting');
+      setForeignOfficeFees(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      console.error('Error fetching foreign office fees:', err);
+    } finally {
+      setLoadingForeignOfficeFees(false);
     }
   };
 
@@ -467,9 +482,15 @@ export default function AccountingReviewPage() {
 
     setCreatingCc(true);
     try {
-      const contractNumber = selectedOrder?.arrivals?.[0]?.InternalmusanedContract || '';
-      const clientName = selectedOrder?.ClientName || selectedOrder?.client?.fullname || '';
-      const clientId = selectedOrder?.client?.id || selectedOrder?.clientId || null;
+      const contractNumber = isExpenseModalOpen && selectedExpense
+        ? (selectedExpense.contractNumber || '')
+        : (selectedOrder?.arrivals?.[0]?.InternalmusanedContract || '');
+      const clientName = isExpenseModalOpen && selectedExpense
+        ? (selectedExpense.clientName || selectedExpense.ClientName || '')
+        : (selectedOrder?.ClientName || selectedOrder?.client?.fullname || '');
+      const clientId = isExpenseModalOpen && selectedExpense
+        ? (selectedExpense.clientId || null)
+        : (selectedOrder?.client?.id || selectedOrder?.clientId || null);
 
       const res = await axios.post('/api/daftra/create-cost-center', {
         name: ccFormData.name,
@@ -503,6 +524,12 @@ export default function AccountingReviewPage() {
           ...prev,
           lines: prev.lines.map(l => ({ ...l, cost_center_id: newId }))
         }));
+        if (isExpenseModalOpen) {
+          setExpenseJournalData(prev => ({
+            ...prev,
+            lines: prev.lines.map(l => ({ ...l, cost_center_id: String(newId) }))
+          }));
+        }
 
         setIsCcModalOpen(false);
         showToast(`تم إنشاء مركز التكلفة "${ccFormData.name}" بنجاح في دفترة وتم تعيينه في القيد`, 'success');
@@ -725,6 +752,66 @@ export default function AccountingReviewPage() {
     setIsExpenseModalOpen(true);
   };
 
+  const openForeignOfficeFeeModal = (fee: any) => {
+    setSelectedExpense({
+      ...fee,
+      isForeignOfficeFee: true,
+      expenseType: `رسوم مكتب خارجي - ${fee.officeName || ''}`,
+      amount: fee.amountSar,
+    });
+    const amtSar = Number(fee.amountSar || 0);
+    const postingAccounts = accounts.filter((acc: any) => !acc.is_category && !acc.JournalAccount?.is_category);
+    const { officeDebitId: officeOnlyId, officeExpenseCreditId: officeExpenseId } =
+      findMaleOfficeAccounts(fee.officeName || '', postingAccounts);
+
+    const isDebitFee = fee.direction === 'debit';
+    // Female (credit — مستحق للمكتب): Debit = Office Expense, Credit = Office Account ONLY
+    // Male / Agency (debit — مستحق لنا على المكتب): Debit = Office Account ONLY, Credit = Office Expense
+    const debitAccId = isDebitFee
+      ? officeOnlyId
+        ? String(officeOnlyId)
+        : ''
+      : officeExpenseId
+        ? String(officeExpenseId)
+        : '';
+    const creditAccId = isDebitFee
+      ? officeExpenseId
+        ? String(officeExpenseId)
+        : ''
+      : officeOnlyId
+        ? String(officeOnlyId)
+        : '';
+
+    const matchedCostCenterId = findMatchingCostCenterId(fee.contractNumber || '', fee.clientName || '');
+    const desc = `${fee.description || 'رسوم مكتب خارجي'} - ${fee.officeName || ''} - عقد ${fee.contractNumber || ''}`.trim();
+
+    setIncludeExpenseVat(false);
+    setDeletePreviousDaftraJournal(false);
+    setExpenseJournalData({
+      date: fee.date
+        ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(fee.date))
+        : new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()),
+      notes: desc,
+      lines: [
+        {
+          account_id: debitAccId,
+          cost_center_id: matchedCostCenterId,
+          notes: desc,
+          debit: amtSar.toFixed(2),
+          credit: '0.00',
+        },
+        {
+          account_id: creditAccId,
+          cost_center_id: matchedCostCenterId,
+          notes: desc,
+          debit: '0.00',
+          credit: amtSar.toFixed(2),
+        },
+      ],
+    });
+    setIsExpenseModalOpen(true);
+  };
+
   const openInstallmentPaymentModal = (payment: any) => {
     setSelectedExpense({
       ...payment,
@@ -861,7 +948,14 @@ export default function AccountingReviewPage() {
       }
 
       const payload: any = {
-        ...(selectedExpense.isInstallmentPayment
+        ...(selectedExpense.isForeignOfficeFee
+          ? {
+              foreignOfficeFeeId: selectedExpense.id,
+              orderId: selectedExpense.orderId,
+              clientName: selectedExpense.clientName,
+              costCenterName: `${selectedExpense.clientName || ''} ${selectedExpense.contractNumber || ''}`.trim(),
+            }
+          : selectedExpense.isInstallmentPayment
           ? {
               installmentPaymentId: selectedExpense.id,
               orderId: selectedExpense.orderId,
@@ -896,10 +990,16 @@ export default function AccountingReviewPage() {
       await axios.post('/api/daftra/journal-entries', payload, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
-      showToast('تم ترحيل قيد مصروف العهدة إلى دفترة بنجاح!', 'success');
+      showToast(
+        selectedExpense.isForeignOfficeFee
+          ? 'تم ترحيل قيد رسوم المكتب الخارجي إلى دفترة بنجاح!'
+          : 'تم ترحيل قيد مصروف العهدة إلى دفترة بنجاح!',
+        'success'
+      );
       setIsExpenseModalOpen(false);
       fetchExpenses();
       fetchInstallmentPayments();
+      fetchForeignOfficeFees();
     } catch (err: any) {
       console.error('Error posting expense journal:', err);
       showToast(err.response?.data?.message || 'حدث خطأ أثناء ترحيل المصروف لدفترة', 'error');
@@ -922,19 +1022,22 @@ export default function AccountingReviewPage() {
     try {
       if (manualTargetExpense) {
         const res = await axios.post('/api/daftra/mark-manually-posted', {
-          expenseId: manualTargetExpense.id,
+          ...(manualTargetExpense.isForeignOfficeFee
+            ? { foreignOfficeFeeId: manualTargetExpense.id }
+            : { expenseId: manualTargetExpense.id }),
           expenseType: manualTargetExpense.expenseType,
           daftraJournalNumber: manualJournalNumber,
           notes: manualNotes,
           userId: currentUserId,
         });
-        showToast(res.data.message || 'تم نقل المصروف لقائمة القيود المرحلة بنجاح!', 'success');
+        showToast(res.data.message || 'تم نقل القيد لقائمة القيود المرحلة بنجاح!', 'success');
         setIsManualModalOpen(false);
         setManualTargetExpense(null);
         if (isExpenseModalOpen && selectedExpense?.id === manualTargetExpense.id) {
           setIsExpenseModalOpen(false);
         }
         fetchExpenses();
+        fetchForeignOfficeFees();
       } else if (manualTargetOrder) {
         const contractNumber = manualTargetOrder.arrivals?.[0]?.InternalmusanedContract || '';
         const clientName = manualTargetOrder.ClientName || manualTargetOrder.client?.fullname || '';
@@ -1096,9 +1199,15 @@ export default function AccountingReviewPage() {
 
     setCreatingAcc(true);
     try {
-      const contractNumber = selectedOrder?.arrivals?.[0]?.InternalmusanedContract || '';
-      const clientName = selectedOrder?.ClientName || selectedOrder?.client?.fullname || '';
-      const clientId = selectedOrder?.client?.id || selectedOrder?.clientId || null;
+      const contractNumber = isExpenseModalOpen && selectedExpense
+        ? (selectedExpense.contractNumber || '')
+        : (selectedOrder?.arrivals?.[0]?.InternalmusanedContract || '');
+      const clientName = isExpenseModalOpen && selectedExpense
+        ? (selectedExpense.clientName || selectedExpense.ClientName || '')
+        : (selectedOrder?.ClientName || selectedOrder?.client?.fullname || '');
+      const clientId = isExpenseModalOpen && selectedExpense
+        ? (selectedExpense.clientId || null)
+        : (selectedOrder?.client?.id || selectedOrder?.clientId || null);
 
       const res = await axios.post('/api/daftra/create-account', {
         name: accFormData.name,
@@ -2155,9 +2264,15 @@ export default function AccountingReviewPage() {
 
     setSubmittingJournal(true);
     try {
-      const contractNumber = selectedOrder?.arrivals?.[0]?.InternalmusanedContract || '';
-      const clientName = selectedOrder?.ClientName || selectedOrder?.client?.fullname || '';
-      const clientId = selectedOrder?.client?.id || selectedOrder?.clientId || null;
+      const contractNumber = isExpenseModalOpen && selectedExpense
+        ? (selectedExpense.contractNumber || '')
+        : (selectedOrder?.arrivals?.[0]?.InternalmusanedContract || '');
+      const clientName = isExpenseModalOpen && selectedExpense
+        ? (selectedExpense.clientName || selectedExpense.ClientName || '')
+        : (selectedOrder?.ClientName || selectedOrder?.client?.fullname || '');
+      const clientId = isExpenseModalOpen && selectedExpense
+        ? (selectedExpense.clientId || null)
+        : (selectedOrder?.client?.id || selectedOrder?.clientId || null);
 
       const primaryCcId = journalEntry.lines.find(l => !!l.cost_center_id)?.cost_center_id;
       const costCenterObj = costCenters.find(c => String(c.id || c.CostCenter?.id) === String(primaryCcId));
@@ -2238,9 +2353,15 @@ export default function AccountingReviewPage() {
 
     setSubmittingSecondJournal(true);
     try {
-      const contractNumber = selectedOrder?.arrivals?.[0]?.InternalmusanedContract || '';
-      const clientName = selectedOrder?.ClientName || selectedOrder?.client?.fullname || '';
-      const clientId = selectedOrder?.client?.id || selectedOrder?.clientId || null;
+      const contractNumber = isExpenseModalOpen && selectedExpense
+        ? (selectedExpense.contractNumber || '')
+        : (selectedOrder?.arrivals?.[0]?.InternalmusanedContract || '');
+      const clientName = isExpenseModalOpen && selectedExpense
+        ? (selectedExpense.clientName || selectedExpense.ClientName || '')
+        : (selectedOrder?.ClientName || selectedOrder?.client?.fullname || '');
+      const clientId = isExpenseModalOpen && selectedExpense
+        ? (selectedExpense.clientId || null)
+        : (selectedOrder?.client?.id || selectedOrder?.clientId || null);
 
       const primaryCcId = secondJournalEntry.lines.find(l => !!l.cost_center_id)?.cost_center_id;
       const costCenterObj = costCenters.find(c => String(c.id || c.CostCenter?.id) === String(primaryCcId));
@@ -2314,9 +2435,15 @@ export default function AccountingReviewPage() {
     setSubmittingJournal(true);
     setSubmittingSecondJournal(true);
     try {
-      const contractNumber = selectedOrder?.arrivals?.[0]?.InternalmusanedContract || '';
-      const clientName = selectedOrder?.ClientName || selectedOrder?.client?.fullname || '';
-      const clientId = selectedOrder?.client?.id || selectedOrder?.clientId || null;
+      const contractNumber = isExpenseModalOpen && selectedExpense
+        ? (selectedExpense.contractNumber || '')
+        : (selectedOrder?.arrivals?.[0]?.InternalmusanedContract || '');
+      const clientName = isExpenseModalOpen && selectedExpense
+        ? (selectedExpense.clientName || selectedExpense.ClientName || '')
+        : (selectedOrder?.ClientName || selectedOrder?.client?.fullname || '');
+      const clientId = isExpenseModalOpen && selectedExpense
+        ? (selectedExpense.clientId || null)
+        : (selectedOrder?.client?.id || selectedOrder?.clientId || null);
 
       if (!selectedOrder.isJournalPosted) {
         const primaryCcId = journalEntry.lines.find(l => !!l.cost_center_id)?.cost_center_id;
@@ -2577,6 +2704,21 @@ export default function AccountingReviewPage() {
 
   const pendingFeeds = feeds.filter(f => !f.isJournalPosted);
   const postedFeeds = feeds.filter(f => !!f.isJournalPosted);
+
+  const pendingForeignOfficeFees = foreignOfficeFees.filter(f => !f.isJournalPosted);
+  const postedForeignOfficeFees = foreignOfficeFees.filter(f => !!f.isJournalPosted);
+  const currentForeignOfficeFeeList = activeTab === 'pending' ? pendingForeignOfficeFees : postedForeignOfficeFees;
+  const filteredForeignOfficeFees = currentForeignOfficeFeeList.filter(f => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      String(f.officeName || '').toLowerCase().includes(q) ||
+      String(f.clientName || '').toLowerCase().includes(q) ||
+      String(f.contractNumber || '').toLowerCase().includes(q) ||
+      String(f.maidName || '').toLowerCase().includes(q) ||
+      String(f.description || '').toLowerCase().includes(q)
+    );
+  });
 
   const pendingInstallmentPayments = installmentPayments.filter(p => !p.isJournalPosted);
   const postedInstallmentPayments = installmentPayments.filter(p => !!p.isJournalPosted);
@@ -2946,6 +3088,23 @@ export default function AccountingReviewPage() {
                   {activeTab === 'pending' ? pendingFeeds.length : postedFeeds.length}
                 </span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => setSubTab('foreign_offices')}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all border ${
+                  subTab === 'foreign_offices'
+                    ? 'bg-[#1A4D4F] text-white border-[#1A4D4F] shadow-sm'
+                    : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                }`}
+              >
+                <span>رسوم المكاتب الخارجية</span>
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                  subTab === 'foreign_offices' ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-700'
+                }`}>
+                  {activeTab === 'pending' ? pendingForeignOfficeFees.length : postedForeignOfficeFees.length}
+                </span>
+              </button>
             </div>
 
             {/* Tab Content */}
@@ -3050,7 +3209,132 @@ export default function AccountingReviewPage() {
                 </div>
               )}
 
-              {subTab === 'feeds' ? (
+              {subTab === 'foreign_offices' ? (
+                loadingForeignOfficeFees ? (
+                  <div className="p-12 text-center text-gray-500 flex flex-col items-center justify-center gap-3">
+                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-teal-700"></div>
+                    <span className="text-sm font-medium">جاري تحميل رسوم المكاتب الخارجية...</span>
+                  </div>
+                ) : filteredForeignOfficeFees.length === 0 ? (
+                  <div className="p-16 text-center text-gray-500 flex flex-col items-center gap-3">
+                    <p className="font-bold text-gray-700 text-base">
+                      {activeTab === 'pending'
+                        ? 'لا توجد رسوم مكاتب خارجية بانتظار الترحيل'
+                        : 'لا توجد قيود رسوم مكاتب خارجية مرحلة حتى الآن'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-right border-collapse">
+                      <thead>
+                        <tr className="bg-gray-50/80 text-gray-700 text-xs font-bold uppercase tracking-wider border-b border-gray-200">
+                          <th className="p-4 w-24">رقم الحركة</th>
+                          <th className="p-4">المكتب الخارجي / البيان</th>
+                          <th className="p-4">العميل / العقد</th>
+                          <th className="p-4">العاملة</th>
+                          {activeTab === 'posted' && (
+                            <th className="p-4 text-center">رقم القيد بدفترة</th>
+                          )}
+                          <th className="p-4 text-center">التاريخ</th>
+                          <th className="p-4 text-center">المبلغ ($)</th>
+                          <th className="p-4 text-center">المبلغ (ر.س)</th>
+                          <th className="p-4 text-center">الحالة / الإجراءات</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100 text-sm">
+                        {filteredForeignOfficeFees.map((f) => (
+                          <tr key={f.id} className="hover:bg-teal-50/30 transition duration-150">
+                            <td className="p-4 font-mono font-bold text-gray-900">
+                              <span className="px-2 py-1 bg-gray-100 rounded-lg text-xs">#{f.id}</span>
+                            </td>
+                            <td className="p-4">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-bold text-gray-900">{f.officeName || '—'}</span>
+                                <span
+                                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                                    f.direction === 'debit'
+                                      ? 'bg-sky-50 text-sky-800 border-sky-200'
+                                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                                  }`}
+                                >
+                                  {f.direction === 'debit' ? 'لنا (مدين)' : 'للمكتب (دائن)'}
+                                </span>
+                              </div>
+                              {f.description && (
+                                <div className="text-xs text-gray-500 mt-0.5 max-w-sm whitespace-normal flex flex-col gap-1">
+                                  {String(f.description).split('\n').map((line, i) => (
+                                    <span
+                                      key={i}
+                                      className={
+                                        i > 0 && line.includes('تم تعديل تاريخ العقد')
+                                          ? 'inline-block w-fit text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5'
+                                          : ''
+                                      }
+                                    >
+                                      {line}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </td>
+                            <td className="p-4">
+                              <div className="font-bold text-gray-800">{f.clientName || '—'}</div>
+                              <div className="text-xs font-mono text-teal-700 mt-0.5">
+                                {f.contractNumber || (f.orderId ? `#${f.orderId}` : '—')}
+                              </div>
+                            </td>
+                            <td className="p-4 text-gray-700">{f.maidName || '—'}</td>
+                            {activeTab === 'posted' && (
+                              <td className="p-4 text-center">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-mono font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  #{f.daftraJournalId || 'مرحل'}
+                                </span>
+                              </td>
+                            )}
+                            <td className="p-4 text-center font-mono text-gray-700">
+                              {f.date ? new Date(f.date).toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' }) : '—'}
+                            </td>
+                            <td className="p-4 text-center font-mono font-bold text-gray-600" dir="ltr">
+                              ${Number(f.amountUsd || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                            </td>
+                            <td className="p-4 text-center font-mono font-bold text-teal-800">
+                              {Number(f.amountSar || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} ر.س
+                            </td>
+                            <td className="p-4 text-center">
+                              {!f.isJournalPosted ? (
+                                <div className="flex flex-col items-center justify-center gap-1.5 w-full max-w-[170px] mx-auto">
+                                  <button
+                                    type="button"
+                                    onClick={() => openForeignOfficeFeeModal(f)}
+                                    className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#1A4D4F] text-white hover:bg-[#164044] transition shadow-2xs cursor-pointer"
+                                  >
+                                    <span>مراجعة القيد للترحيل</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openManualExpenseModal({ ...f, isForeignOfficeFee: true, expenseType: `رسوم مكتب خارجي - ${f.officeName || ''}` })}
+                                    className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition cursor-pointer"
+                                  >
+                                    <span>تم ترحيله مسبقاً</span>
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => openForeignOfficeFeeModal(f)}
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition cursor-pointer"
+                                >
+                                  <span>معاينة القيد المرحل</span>
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              ) : subTab === 'feeds' ? (
                 loadingExpenses ? (
                   <div className="p-12 text-center text-gray-500 flex flex-col items-center justify-center gap-3">
                     <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-teal-700"></div>
@@ -5444,7 +5728,9 @@ export default function AccountingReviewPage() {
                   <div>
                     <div className="flex items-center gap-2">
                       <h2 className="text-xl font-bold text-gray-900">
-                        مراجعة وترحيل قيد مصروف عهدة #{selectedExpense.id}
+                        {selectedExpense.isForeignOfficeFee
+                          ? `مراجعة وترحيل قيد رسوم مكتب خارجي #${selectedExpense.id}`
+                          : `مراجعة وترحيل قيد مصروف عهدة #${selectedExpense.id}`}
                       </h2>
                       <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-teal-100 text-teal-800 border border-teal-200">
                         دفترة ERP
@@ -5576,7 +5862,43 @@ export default function AccountingReviewPage() {
                         <tr className="bg-gray-50/90 text-gray-700 text-xs font-bold uppercase tracking-wider border-b border-gray-200">
                           <th className="p-3.5 w-[28%]">اسم الحساب <span className="text-red-500">*</span></th>
                           <th className="p-3.5 w-[24%]">الوصف والبيان</th>
-                          <th className="p-3.5 w-[28%]">مركز التكلفة</th>
+                          <th className="p-3.5 w-[28%]">
+                            <div className="flex items-center justify-between gap-2">
+                              <span>مركز التكلفة</span>
+                              {selectedExpense?.isForeignOfficeFee && !selectedExpense?.isJournalPosted && !expenseJournalData.lines[0]?.cost_center_id && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const defaultName = `${selectedExpense.clientName || ''} ${selectedExpense.contractNumber || ''}`.trim();
+                                    let nextNumericCode = '1001';
+                                    if (costCenters.length > 0) {
+                                      let maxNum = 0;
+                                      costCenters.forEach((cc: any) => {
+                                        const c = cc.CostCenter || cc;
+                                        const codeNum = parseInt(String(c.code || '').replace(/\D/g, ''), 10);
+                                        if (!isNaN(codeNum) && codeNum > maxNum && codeNum < 1000000) {
+                                          maxNum = codeNum;
+                                        }
+                                      });
+                                      if (maxNum > 0) nextNumericCode = String(maxNum + 1);
+                                    }
+                                    const autoParentId = findOfficeCostCenter(selectedExpense.officeName || '', costCenters, false);
+                                    setCcFormData({
+                                      name: defaultName,
+                                      code: nextNumericCode,
+                                      parentId: autoParentId,
+                                      isPrimary: false,
+                                    });
+                                    setIsCcModalOpen(true);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-lg bg-teal-50 text-teal-800 border border-teal-300 hover:bg-teal-100 transition shadow-2xs cursor-pointer"
+                                >
+                                  <span className="text-sm leading-none">+</span>
+                                  <span>إنشاء مركز التكلفة</span>
+                                </button>
+                              )}
+                            </div>
+                          </th>
                           <th className="p-3.5 w-[10%] text-center font-bold text-gray-800">مدين <span className="text-red-500">*</span></th>
                           <th className="p-3.5 w-[10%] text-center font-bold text-gray-800">دائن <span className="text-red-500">*</span></th>
                         </tr>
@@ -5716,7 +6038,7 @@ export default function AccountingReviewPage() {
                                           </span>
                                         </label>
                                       )}
-                                    {!selectedExpense.isJournalPosted && !selectedExpense.isFeed && (
+                                    {!selectedExpense.isJournalPosted && !selectedExpense.isFeed && !selectedExpense.isForeignOfficeFee && (
                                       <label
                                         className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border cursor-pointer transition select-none ${
                                           includeExpenseVat

@@ -129,6 +129,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         dateFrom,
         dateTo,
         financialStatus,
+        gender,
+        workerFeeCategory,
       } = req.query;
 
       // دعم التصدير: عند إرسال perPage كبير نستخدمه لجلب كل البيانات (صفحة واحدة كبيرة)
@@ -246,7 +248,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             id: true,
             Name: true,
             Passportnumber: true,
+            gender: true,
             office: { select: { office: true, Country: true } },
+          },
+        },
+        visa: {
+          select: {
+            gender: true,
           },
         },
       };
@@ -298,8 +306,71 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         }),
       ]);
 
+      // Attach isNamedWorker / workerFeeCategory via batched raw SQL (safe even before prisma generate refresh)
+      const orderMetaMap = new Map<number, { isNamedWorker: boolean; workerFeeCategory: string | null }>();
+      if (allCandidateOrders.length > 0) {
+        try {
+          const ids = allCandidateOrders.map((o) => Number(o.id)).filter((n) => Number.isFinite(n));
+          if (ids.length > 0) {
+            const metaRows: any[] = await (prisma as any).$queryRawUnsafe(
+              `SELECT id, isNamedWorker, workerFeeCategory FROM neworder WHERE id IN (${ids.join(',')})`
+            );
+            for (const row of metaRows) {
+              orderMetaMap.set(Number(row.id), {
+                isNamedWorker: Boolean(row.isNamedWorker),
+                workerFeeCategory: row.workerFeeCategory || null,
+              });
+            }
+          }
+        } catch (metaErr) {
+          console.warn('Could not load workerFeeCategory metadata:', metaErr);
+        }
+      }
+
+      const resolveIsMale = (o: any): boolean => {
+        const meta = orderMetaMap.get(Number(o.id));
+        const cat = meta?.workerFeeCategory || '';
+        if (cat === 'male_named' || cat === 'male_unnamed' || cat === 'male_agency') return true;
+        if (cat === 'female_named' || cat === 'female_unnamed') return false;
+        const g = String(o?.HomeMaid?.gender || o?.visa?.gender || '').trim().toLowerCase();
+        return g === 'male' || g === 'm' || g.includes('ذكر') || g.includes('رجالي');
+      };
+
+      const resolveEffectiveCategory = (o: any): string => {
+        const meta = orderMetaMap.get(Number(o.id));
+        const cat = String(meta?.workerFeeCategory || '').trim();
+        if (['female_named', 'female_unnamed', 'male_named', 'male_unnamed', 'male_agency'].includes(cat)) {
+          return cat;
+        }
+        return 'unspecified';
+      };
+
+      const enrichedCandidates = allCandidateOrders.map((o) => {
+        const meta = orderMetaMap.get(Number(o.id));
+        return {
+          ...o,
+          isNamedWorker: meta ? meta.isNamedWorker : false,
+          workerFeeCategory: meta ? meta.workerFeeCategory : null,
+          effectiveFeeCategory: resolveEffectiveCategory(o),
+          isMaleOrder: resolveIsMale(o),
+        };
+      });
+
+      const genderFilteredCandidates = enrichedCandidates.filter((o) => {
+        if (gender === 'male' && !o.isMaleOrder) return false;
+        if (gender === 'female' && o.isMaleOrder) return false;
+        if (
+          workerFeeCategory &&
+          workerFeeCategory !== 'all' &&
+          o.effectiveFeeCategory !== String(workerFeeCategory)
+        ) {
+          return false;
+        }
+        return true;
+      });
+
       const financialStatusCounts: Record<string, number> = {
-        all: allCandidateOrders.length,
+        all: genderFilteredCandidates.length,
         paid_full_single: 0,
         paid_full_two: 0,
         two_installments_with_sanad: 0,
@@ -308,7 +379,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         no_statement: 0,
       };
 
-      for (const order of allCandidateOrders) {
+      for (const order of genderFilteredCandidates) {
         const code = getOrderFinancialStatusCode(order);
         if (financialStatusCounts[code] !== undefined) {
           financialStatusCounts[code]++;
@@ -319,14 +390,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       let totalCount = 0;
 
       if (financialStatus && financialStatus !== "all") {
-        const filteredOrders = allCandidateOrders.filter(
+        const filteredOrders = genderFilteredCandidates.filter(
           (order) => getOrderFinancialStatusCode(order) === financialStatus
         );
         totalCount = filteredOrders.length;
         homemaids = filteredOrders.slice((pageNumber - 1) * pageSize, pageNumber * pageSize);
       } else {
-        totalCount = allCandidateOrders.length;
-        homemaids = allCandidateOrders.slice((pageNumber - 1) * pageSize, pageNumber * pageSize);
+        totalCount = genderFilteredCandidates.length;
+        homemaids = genderFilteredCandidates.slice((pageNumber - 1) * pageSize, pageNumber * pageSize);
       }
 
       const recruitment = recCount;

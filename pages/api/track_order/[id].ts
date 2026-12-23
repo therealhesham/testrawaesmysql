@@ -6,6 +6,7 @@ import { PrismaClient } from '@prisma/client';
 import { jwtDecode } from 'jwt-decode';
 import eventBus from 'lib/eventBus';
 import prisma from 'lib/prisma';
+import { triggerOfficeFeeAccrualForStage, reconcileOfficeFeesOnContractDateChange, handleOfficeFeeStageReverted } from 'lib/officeFeeAccrual';
 import { getPageTitleArabic } from '../../../lib/pageTitleHelper';
 
 /** تحليل YYYY-MM-DD كتاريخ تقويمي محلي والتحقق أنه ليس بعد اليوم (محلي الخادم). */
@@ -429,7 +430,9 @@ console.log(id)
           nationalId: order.client?.nationalId|| 'N/A',
           visaNumber: order.visa?.visaNumber || order.arrivals[0]?.visaNumber || 'N/A',
           internalMusanedContract: order.arrivals[0]?.InternalmusanedContract || 'N/A',
-          musanedDate: order.arrivals[0]?.DateOfApplication ? (order.arrivals[0].DateOfApplication as Date).toISOString().split('T')[0] : 'N/A',
+          musanedDate: order.arrivals[0]?.DateOfApplication
+            ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(order.arrivals[0].DateOfApplication as any))
+            : 'N/A',
         },
         officeLinkApproval: {
           approved: !!order.arrivals[0]?.ExternalDateLinking,
@@ -505,6 +508,9 @@ console.log(id)
         Installments: order.Installments ?? null,
         AmountWithoutTax: order.AmountWithoutTax ?? null,
         TaxAmount: order.TaxAmount ?? null,
+        InsuranceAmount: (order as any).InsuranceAmount ?? null,
+        PromissoryNoteAmount: (order as any).PromissoryNoteAmount ?? null,
+        transferReceipt: (order as any).transferReceipt ?? null,
         contract: order.contract ?? null,
         orderDocument: order.orderDocument ?? null,
         reasonOfRejection: (order as any).rejectedOrders?.[0]?.ReasonOfRejection ?? order.ReasonOfRejection ?? null,
@@ -1148,6 +1154,29 @@ const cookieHeader = req.headers.cookie;
           }),
         ]);
 
+        // Auto-accrue external office fees when a stage is marked complete
+        if (field) {
+          const mappedStageField = field === 'officeLinkApproval' ? 'officeLinkInfo' : String(field);
+          if (Boolean(value)) {
+            try {
+              await triggerOfficeFeeAccrualForStage(Number(id), mappedStageField, userId ? Number(userId) : null);
+            } catch (accrualErr) {
+              console.warn('Office fee accrual warning:', accrualErr);
+            }
+          } else {
+            try {
+              await handleOfficeFeeStageReverted({
+                orderId: Number(id),
+                stageField: mappedStageField,
+                changedBy: (token as any)?.username || 'النظام',
+                userId: userId ? Number(userId) : null,
+              });
+            } catch (revertErr) {
+              console.warn('Office fee revert warning:', revertErr);
+            }
+          }
+        }
+
         console.log('✅ تم حفظ التعديلات بنجاح');
 
         const clientName = order.ClientName || (order as any).client?.fullname || '';
@@ -1758,6 +1787,38 @@ const cookieHeader = req.headers.cookie;
             data: arrivalUpdate,
           }),
         ]);
+
+        // Auto-accrue external office fees when a section edit completes a stage
+        if (section && (updatedData?.completed === true || updatedData?.approved === true || updatedData?.issued === true || updatedData?.received === true || updatedData?.paid === true)) {
+          try {
+            await triggerOfficeFeeAccrualForStage(Number(id), String(section), userId ? Number(userId) : null);
+          } catch (accrualErr) {
+            console.warn('Office fee accrual warning:', accrualErr);
+          }
+        }
+
+        // Reconcile unposted office fees & notify accountants if contractDate (DateOfApplication) changed
+        if (section === 'officeLinkInfo' && arrivalUpdate.DateOfApplication) {
+          const fmtRiyadh = (d: any) =>
+            new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(d));
+          const oldContractDt = order.arrivals?.[0]?.DateOfApplication
+            ? fmtRiyadh(order.arrivals[0].DateOfApplication)
+            : '';
+          const newContractDt = fmtRiyadh(arrivalUpdate.DateOfApplication);
+          if (oldContractDt !== newContractDt) {
+            try {
+              await reconcileOfficeFeesOnContractDateChange({
+                orderId: Number(id),
+                oldDate: order.arrivals?.[0]?.DateOfApplication || null,
+                newDate: arrivalUpdate.DateOfApplication,
+                changedBy: (token as any)?.username || 'النظام',
+                userId: userId ? Number(userId) : null,
+              });
+            } catch (recErr) {
+              console.warn('Office fee reconcile warning:', recErr);
+            }
+          }
+        }
 
         console.log('✅ تم حفظ التعديلات بنجاح');
 

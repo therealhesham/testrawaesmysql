@@ -508,6 +508,8 @@ export default async function handler(
         age: calculatedAge,
         passportNumber: homemaid.Passportnumber,
         office: homemaid.office?.office || 'غير محدد',
+        officeName: homemaid.office?.office || homemaid.officeName || '',
+        gender: homemaid.gender || null,
         country: homemaid.office?.Country || homemaid.Nationalitycopy,
         picture: homemaid.Picture,
         relevanceScore: homemaid.relevanceScore,

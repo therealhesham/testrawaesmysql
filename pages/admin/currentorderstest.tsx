@@ -10,7 +10,10 @@ import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 import ExcelJS from 'exceljs';
 import Head from 'next/head';
-import ContractElapsedBadge, { formatElapsedSinceContractDate } from 'components/ContractElapsedBadge';
+import ContractElapsedBadge, {
+  formatElapsedSinceContractDate,
+  getElapsedCalendarDaysSinceContract,
+} from 'components/ContractElapsedBadge';
 import { gregorianToHijri, toGregorianYmd } from 'lib/hijriDate';
 import {
   ORDER_STEPPER_VISUAL_STEP_LABELS,
@@ -482,19 +485,99 @@ export default function Dashboard({
   const [financialFilterMenuOpen, setFinancialFilterMenuOpen] = useState<boolean>(false);
   const financialFilterMenuRef = useRef<HTMLDivElement>(null);
 
+  // حالة فلترة الجنس (مطابقة لواجهة الترحيل)
+  const [genderFilter, setGenderFilter] = useState<'all' | 'female' | 'male'>('all');
+  const [genderFilterMenuOpen, setGenderFilterMenuOpen] = useState<boolean>(false);
+  const genderFilterMenuRef = useRef<HTMLDivElement>(null);
+
+  // حالة فلترة نوع العقد (الفئات الخمس)
+  const [contractCategoryFilter, setContractCategoryFilter] = useState<string>('all');
+  const [contractCategoryMenuOpen, setContractCategoryMenuOpen] = useState<boolean>(false);
+  const contractCategoryMenuRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (financialFilterMenuRef.current && !financialFilterMenuRef.current.contains(event.target as Node)) {
         setFinancialFilterMenuOpen(false);
       }
+      if (genderFilterMenuRef.current && !genderFilterMenuRef.current.contains(event.target as Node)) {
+        setGenderFilterMenuOpen(false);
+      }
+      if (contractCategoryMenuRef.current && !contractCategoryMenuRef.current.contains(event.target as Node)) {
+        setContractCategoryMenuOpen(false);
+      }
     };
-    if (financialFilterMenuOpen) {
+    if (financialFilterMenuOpen || genderFilterMenuOpen || contractCategoryMenuOpen) {
       document.addEventListener('mousedown', handleClickOutside);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [financialFilterMenuOpen]);
+  }, [financialFilterMenuOpen, genderFilterMenuOpen, contractCategoryMenuOpen]);
+
+  const getContractTypeMeta = (
+    booking: any
+  ): {
+    key: string;
+    label: string;
+    dotColor: string;
+    textColor: string;
+  } => {
+    const cat = String(booking?.workerFeeCategory || '').trim();
+
+    if (cat === 'female_named') {
+      return { key: 'female_named', label: 'معين', dotColor: '#BE185D', textColor: '#9D174D' };
+    }
+    if (cat === 'female_unnamed') {
+      return { key: 'female_unnamed', label: 'غير معين', dotColor: '#FB7185', textColor: '#BE123C' };
+    }
+    if (cat === 'male_agency') {
+      return { key: 'male_agency', label: 'وكالة رجالية', dotColor: '#1E40AF', textColor: '#1E3A8A' };
+    }
+    if (cat === 'male_named') {
+      return { key: 'male_named', label: 'معين', dotColor: '#0284C7', textColor: '#075985' };
+    }
+    if (cat === 'male_unnamed') {
+      return { key: 'male_unnamed', label: 'غير معين', dotColor: '#60A5FA', textColor: '#1D4ED8' };
+    }
+    // Old orders without a saved contract fee category — do not guess!
+    return { key: 'unspecified', label: 'غير محدد', dotColor: '#9CA3AF', textColor: '#6B7280' };
+  };
+
+  const renderGenderIcon = (isMale: boolean) =>
+    isMale ? (
+      <svg
+        className="w-4 h-4 text-blue-600 shrink-0"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2.4}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-label="رجالي"
+      >
+        <title>رجالي</title>
+        <circle cx="10" cy="14" r="5" />
+        <path d="M19 5l-5.4 5.4" />
+        <path d="M15 5h4v4" />
+      </svg>
+    ) : (
+      <svg
+        className="w-4 h-4 text-rose-600 shrink-0"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2.4}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-label="نسائي"
+      >
+        <title>نسائي</title>
+        <circle cx="12" cy="9" r="5" />
+        <path d="M12 14v7" />
+        <path d="M9 18h6" />
+      </svg>
+    );
 
   // البيانات المعروضة في الجدول (يتم جلبها وتصفيتها من الخادم لجميع الصفحات)
   const filteredData = useMemo(() => {
@@ -610,6 +693,8 @@ export default function Dashboard({
         ...(dateFrom && { dateFrom }),
         ...(dateTo && { dateTo }),
         ...(financialStatusFilter && financialStatusFilter !== 'all' && { financialStatus: financialStatusFilter }),
+        ...(genderFilter !== 'all' && { gender: genderFilter }),
+        ...(contractCategoryFilter !== 'all' && { workerFeeCategory: contractCategoryFilter }),
       });
 
       const res = await fetch(`/api/currentordersprisma?${queryParams.toString()}`);
@@ -635,7 +720,7 @@ export default function Dashboard({
     } finally {
       setIsLoading(false);
     }
-  }, [hasPermission, contractType, searchTerm, nationality, office, status, dateFrom, dateTo, financialStatusFilter]); // Dependencies for useCallback
+  }, [hasPermission, contractType, searchTerm, nationality, office, status, dateFrom, dateTo, financialStatusFilter, genderFilter, contractCategoryFilter]); // Dependencies for useCallback
 useEffect(() => {
   const authToken = localStorage.getItem('token');
   const decoder = authToken ? jwtDecode(authToken) as any : null;
@@ -812,7 +897,7 @@ useEffect(() => {
       setCurrentPage(1);
       fetchData(1);
     }
-  }, [contractType, searchTerm, nationality, office, status, dateFrom, dateTo, financialStatusFilter, hasPermission, isCheckingAuth, fetchData]);
+  }, [contractType, searchTerm, nationality, office, status, dateFrom, dateTo, financialStatusFilter, genderFilter, contractCategoryFilter, hasPermission, isCheckingAuth, fetchData]);
 
 const exportedData = async ()=>{
 
@@ -827,6 +912,8 @@ const exportedData = async ()=>{
     ...(dateFrom && { dateFrom }),
     ...(dateTo && { dateTo }),
     ...(financialStatusFilter && financialStatusFilter !== 'all' && { financialStatus: financialStatusFilter }),
+    ...(genderFilter !== 'all' && { gender: genderFilter }),
+    ...(contractCategoryFilter !== 'all' && { workerFeeCategory: contractCategoryFilter }),
   }).toString();
   const res = await fetch(`/api/currentordersprisma?${query}`);
   if (!res.ok) throw new Error("Failed to fetch data");
@@ -1057,6 +1144,8 @@ const exportedData = async ()=>{
     setDateFrom('');
     setDateTo('');
     setFinancialStatusFilter('all');
+    setGenderFilter('all');
+    setContractCategoryFilter('all');
     setCurrentPage(1); // Reset to first page
     // fetchData(1); // Fetch data with reset filters for page 1
   };
@@ -1479,6 +1568,8 @@ const exportedData = async ()=>{
                                                 e.stopPropagation();
                                                 e.preventDefault();
                                                 setFinancialStatusFilter('all');
+    setGenderFilter('all');
+    setContractCategoryFilter('all');
                                                 setFinancialFilterMenuOpen(false);
                                               }}
                                               className="text-[11px] text-rose-600 hover:text-rose-700 hover:underline flex items-center gap-0.5 cursor-pointer font-medium"
@@ -1547,6 +1638,154 @@ const exportedData = async ()=>{
                             );
                           }
 
+                          if (col.key === 'maidName') {
+                            const isGenderFiltered = genderFilter !== 'all';
+                            return (
+                              <th
+                                key={col.key}
+                                className="text-white text-md font-normal p-4 text-right whitespace-nowrap"
+                              >
+                                <div className="inline-flex items-center gap-2 relative" ref={genderFilterMenuRef}>
+                                  <span className="font-semibold text-white">{col.label}</span>
+                                  <div className="relative inline-flex items-center">
+                                    <button
+                                      type="button"
+                                      onMouseDown={(e) => e.stopPropagation()}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        e.preventDefault();
+                                        setGenderFilterMenuOpen((prev) => !prev);
+                                      }}
+                                      className={`relative p-1.5 rounded-md transition-all duration-200 border cursor-pointer select-none shadow-sm inline-flex items-center justify-center ${
+                                        isGenderFiltered
+                                          ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-md ring-2 ring-amber-300/40 hover:bg-amber-300'
+                                          : 'bg-teal-800/90 text-teal-100 border-teal-700/80 hover:bg-teal-700 hover:text-white hover:border-teal-500'
+                                      }`}
+                                      title="تصفية حسب الجنس"
+                                    >
+                                      <Filter className={`w-3.5 h-3.5 ${isGenderFiltered ? 'text-slate-950 fill-slate-950' : 'text-teal-200'}`} />
+                                      {isGenderFiltered && (
+                                        <span className="absolute -top-1 -right-1 w-2 h-2 bg-rose-500 rounded-full border border-teal-900" />
+                                      )}
+                                    </button>
+
+                                    {genderFilterMenuOpen && (
+                                      <div
+                                        className="absolute right-0 top-full mt-2 z-[200] w-36 rounded-xl border border-gray-200 bg-white py-1.5 shadow-2xl text-right"
+                                        dir="rtl"
+                                        onMouseDown={(e) => e.stopPropagation()}
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        {[
+                                          { id: 'all' as const, label: 'الكل', icon: null },
+                                          { id: 'female' as const, label: 'نسائي', icon: renderGenderIcon(false) },
+                                          { id: 'male' as const, label: 'رجالي', icon: renderGenderIcon(true) },
+                                        ].map((opt) => (
+                                          <button
+                                            key={opt.id}
+                                            type="button"
+                                            onClick={() => {
+                                              setGenderFilter(opt.id);
+                                              setGenderFilterMenuOpen(false);
+                                            }}
+                                            className={`w-full text-right px-3 py-2 text-xs font-bold flex items-center justify-between hover:bg-teal-50 transition cursor-pointer ${
+                                              genderFilter === opt.id ? 'text-teal-800 bg-teal-50/80' : 'text-gray-700'
+                                            }`}
+                                          >
+                                            <span className="inline-flex items-center gap-2">
+                                              <span>{opt.label}</span>
+                                              {opt.icon}
+                                            </span>
+                                            {genderFilter === opt.id && (
+                                              <svg className="w-3.5 h-3.5 text-teal-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                                              </svg>
+                                            )}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              </th>
+                            );
+                          }
+                          if (col.key === 'musanedContract') {
+                            const isCatFiltered = contractCategoryFilter !== 'all';
+                            return (
+                              <th
+                                key={col.key}
+                                className="text-white text-md font-normal p-4 text-right whitespace-nowrap"
+                              >
+                                <div className="inline-flex items-center gap-2 relative" ref={contractCategoryMenuRef}>
+                                  <span className="font-semibold text-white">{col.label}</span>
+                                  <div className="relative inline-flex items-center">
+                                    <button
+                                      type="button"
+                                      onMouseDown={(e) => e.stopPropagation()}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        e.preventDefault();
+                                        setContractCategoryMenuOpen((prev) => !prev);
+                                      }}
+                                      className={`relative p-1.5 rounded-md transition-all duration-200 border cursor-pointer select-none shadow-sm inline-flex items-center justify-center ${
+                                        isCatFiltered
+                                          ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-md ring-2 ring-amber-300/40 hover:bg-amber-300'
+                                          : 'bg-teal-800/90 text-teal-100 border-teal-700/80 hover:bg-teal-700 hover:text-white hover:border-teal-500'
+                                      }`}
+                                      title="تصفية حسب نوع العقد"
+                                    >
+                                      <Filter className={`w-3.5 h-3.5 ${isCatFiltered ? 'text-slate-950 fill-slate-950' : 'text-teal-200'}`} />
+                                      {isCatFiltered && (
+                                        <span className="absolute -top-1 -right-1 w-2 h-2 bg-rose-500 rounded-full border border-teal-900" />
+                                      )}
+                                    </button>
+
+                                    {contractCategoryMenuOpen && (
+                                      <div
+                                        className="absolute right-0 top-full mt-2 z-[200] w-44 rounded-xl border border-gray-200 bg-white py-1.5 shadow-2xl text-right"
+                                        dir="rtl"
+                                        onMouseDown={(e) => e.stopPropagation()}
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        {[
+                                          { id: 'all', label: 'الكل', isMale: null as boolean | null },
+                                          { id: 'female_named', label: 'معين', isMale: false },
+                                          { id: 'female_unnamed', label: 'غير معين', isMale: false },
+                                          { id: 'male_named', label: 'معين', isMale: true },
+                                          { id: 'male_unnamed', label: 'غير معين', isMale: true },
+                                          { id: 'male_agency', label: 'وكالة رجالية', isMale: true },
+                                          { id: 'unspecified', label: 'غير محدد (قديم)', isMale: null as boolean | null },
+                                        ].map((opt) => (
+                                          <button
+                                            key={opt.id}
+                                            type="button"
+                                            onClick={() => {
+                                              setContractCategoryFilter(opt.id);
+                                              setContractCategoryMenuOpen(false);
+                                            }}
+                                            className={`w-full text-right px-3 py-2 text-xs font-bold flex items-center justify-between hover:bg-teal-50 transition cursor-pointer ${
+                                              contractCategoryFilter === opt.id ? 'text-teal-800 bg-teal-50/80' : 'text-gray-700'
+                                            }`}
+                                          >
+                                            <span className="inline-flex items-center gap-1.5">
+                                              {opt.isMale !== null && renderGenderIcon(opt.isMale)}
+                                              <span>{opt.label}</span>
+                                            </span>
+                                            {contractCategoryFilter === opt.id && (
+                                              <svg className="w-3.5 h-3.5 text-teal-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                                              </svg>
+                                            )}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              </th>
+                            );
+                          }
                           return (
                             <th
                               key={col.key}
@@ -1580,15 +1819,18 @@ const exportedData = async ()=>{
                                   case 'clientName':
                                     return (
                                       <td key={col.key} className="p-4 text-md text-gray-800 text-right">
-                                        <div className="font-medium whitespace-nowrap">
+                                        <div className="font-medium text-md text-gray-800 flex flex-nowrap gap-2 items-center whitespace-nowrap">
                                           <span className="cursor-pointer hover:text-teal-700 transition-colors hover:underline" onClick={() => booking.client?.id && router.push(`/admin/clientdetails?id=${booking.client.id}`)}>
                                             {booking.client?.fullname || 'غير متوفر'}
                                           </span>
+                                          <span className="text-gray-300 font-normal">|</span>
+                                          <span className="flex items-center gap-1 tabular-nums" title="الهوية الوطنية">
+                                            <CreditCard className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                                            {booking.client?.nationalId || 'غير متوفر'}
+                                          </span>
                                         </div>
                                         <div className="text-sm text-gray-500 mt-1 flex flex-nowrap gap-2 items-center whitespace-nowrap">
-                                          <span className="flex items-center gap-1" title="رقم الجوال"><Phone className="w-3.5 h-3.5 text-gray-400" />{booking.client?.phonenumber || 'غير متوفر'}</span>
-                                          <span className="text-gray-300">|</span>
-                                          <span className="flex items-center gap-1" title="الهوية الوطنية"><CreditCard className="w-3.5 h-3.5 text-gray-400" />{booking.client?.nationalId || 'غير متوفر'}</span>
+                                          <span className="flex items-center gap-1 tabular-nums" title="رقم الجوال"><Phone className="w-3.5 h-3.5 text-gray-400 shrink-0" />{booking.client?.phonenumber || 'غير متوفر'}</span>
                                           <span className="text-gray-300">|</span>
                                           <span className="flex items-center gap-1" title="تاريخ ميلاد العميل">
                                             <Calendar className="w-3.5 h-3.5 text-gray-400 shrink-0" />
@@ -1610,13 +1852,11 @@ const exportedData = async ()=>{
                                   case 'maidName':
                                     return (
                                       <td key={col.key} className="p-4 text-md text-gray-800 text-right">
-                                        <div className="font-medium whitespace-nowrap flex items-center gap-2">
+                                        <div className="font-medium whitespace-nowrap flex items-center gap-1.5">
                                           <span className="cursor-pointer hover:text-teal-700 transition-colors hover:underline" onClick={() => booking.HomeMaid?.id && router.push(`/admin/homemaidinfo?id=${booking.HomeMaid.id}`)}>
                                             {booking.HomeMaid?.Name || 'غير متوفر'}
                                           </span>
-                                          <span className="text-gray-400 font-normal text-sm flex items-center gap-0.5" title="رقم العاملة">
-                                            <Hash className="w-3 h-3" />{booking.HomeMaid?.id || 'غير متوفر'}
-                                          </span>
+                                          {renderGenderIcon(Boolean(booking?.isMaleOrder))}
                                         </div>
                                         <div className="text-sm text-gray-500 mt-1 flex flex-nowrap gap-2 items-center whitespace-nowrap">
                                           <span>{booking.HomeMaid?.office?.Country || 'غير متوفر'}</span>
@@ -1625,21 +1865,61 @@ const exportedData = async ()=>{
                                         </div>
                                       </td>
                                     );
-                                  case 'musanedContract':
+                                  case 'musanedContract': {
+                                    const contractTypeMeta = getContractTypeMeta(booking);
+                                    const contractDateDisplay = contractIso
+                                      ? new Intl.DateTimeFormat('en-CA', {
+                                          timeZone: 'Asia/Riyadh',
+                                          year: 'numeric',
+                                          month: '2-digit',
+                                          day: '2-digit',
+                                        })
+                                          .format(new Date(contractIso))
+                                          .replace(/-/g, '/')
+                                      : null;
+                                    const elapsedText = contractIso ? formatElapsedSinceContractDate(contractIso) : null;
+                                    const elapsedDays = contractIso ? getElapsedCalendarDaysSinceContract(contractIso) : null;
+                                    const isLongDelay = elapsedDays !== null && elapsedDays > 70;
                                     return (
                                       <td key={col.key} className="p-4 text-md text-gray-800 text-right">
-                                        <div className="font-medium whitespace-nowrap mb-1">
-                                          {booking.arrivals[0]?.InternalmusanedContract || 'غير متوفر'}
-                                        </div>
-                                        <div className="whitespace-nowrap">
-                                          {contractIso ? (
-                                            <ContractElapsedBadge contractDate={contractIso} />
+                                        <div className="inline-grid grid-cols-[auto_auto_auto] items-center gap-x-2 gap-y-1 whitespace-nowrap">
+                                          <span className="font-semibold text-gray-900 tabular-nums text-[15px]">
+                                            {booking.arrivals[0]?.InternalmusanedContract || 'غير متوفر'}
+                                          </span>
+                                          <span className="text-gray-300 text-sm text-center">|</span>
+                                          <span
+                                            className="inline-flex items-center gap-1.5 text-sm font-semibold leading-snug"
+                                            style={{ color: contractTypeMeta.textColor }}
+                                          >
+                                            <span
+                                              className="w-2 h-2 rounded-full shrink-0"
+                                              style={{ backgroundColor: contractTypeMeta.dotColor }}
+                                            />
+                                            <span>{contractTypeMeta.label}</span>
+                                          </span>
+
+                                          {contractDateDisplay ? (
+                                            <>
+                                              <span dir="ltr" className="tabular-nums text-sm text-gray-600 font-medium text-right">
+                                                {contractDateDisplay}
+                                              </span>
+                                              <span className="text-gray-300 text-sm text-center">|</span>
+                                              <span
+                                                className={`text-sm whitespace-nowrap ${
+                                                  isLongDelay ? 'text-red-900 font-semibold' : 'text-gray-700 font-medium'
+                                                }`}
+                                                title="المدة المنقضية منذ تاريخ العقد (بالأيام)"
+                                              >
+                                                {elapsedText ? `مضى ${elapsedText}` : '—'}
+                                              </span>
+                                            </>
                                           ) : (
-                                            <span className="text-gray-500 text-sm">—</span>
+                                            <span className="col-span-3 text-gray-400 text-sm">—</span>
                                           )}
                                         </div>
                                       </td>
                                     );
+                                  }
                                   case 'externalOffice':
                                     return (
                                       <td key={col.key} className="p-4 text-md text-gray-800 text-right">

@@ -35,11 +35,17 @@ export default async function handler(
             }
           ]
         },
-        select: {phone: true,
-          id: true,Passportnumber: true,
+        select: {
+          phone: true,
+          id: true,
+          Passportnumber: true,
           Name: true,
+          gender: true,
+          officeName: true,
           office: {
             select: {
+              id: true,
+              office: true,
               Country: true,
             },
           },
@@ -53,6 +59,9 @@ export default async function handler(
         id: homemaid.id,
         Name: homemaid.Name,
         Passportnumber: homemaid.Passportnumber,
+        gender: homemaid.gender || null,
+        officeName: homemaid.officeName || homemaid.office?.office || '',
+        office: homemaid.office || null,
         Country: homemaid.office?.Country || '',
         religion: homemaid.Religion || '',
         bookingstatus: homemaid.bookingstatus || '',

@@ -9,14 +9,58 @@ export default async function handler(
     return res.status(405).json({ message: 'Method Not Allowed' });
   }
 
-  const { orderId, journalStage, installmentPaymentId, expenseId, expenseType, daftraJournalNumber, notes, userId, clientId, clientName, contractNumber } = req.body;
+  const { orderId, journalStage, installmentPaymentId, foreignOfficeFeeId, expenseId, expenseType, daftraJournalNumber, notes, userId, clientId, clientName, contractNumber } = req.body;
 
-  if (!orderId && !expenseId && !installmentPaymentId) {
-    return res.status(400).json({ message: 'معرف الطلب أو المصروف أو الدفعة مطلوب' });
+  if (!orderId && !expenseId && !installmentPaymentId && !foreignOfficeFeeId) {
+    return res.status(400).json({ message: 'معرف الطلب أو المصروف أو الدفعة أو رسوم المكتب مطلوب' });
   }
 
   try {
     const journalNum = (daftraJournalNumber || '').trim() || 'مرحل يدوياً';
+
+    if (foreignOfficeFeeId) {
+      const feeRows: any[] = await (prisma as any).$queryRawUnsafe(
+        'SELECT id, orderId, credit, debit, description, clientName, contractNumber FROM foreignOfficeFinancial WHERE id = ? LIMIT 1',
+        Number(foreignOfficeFeeId)
+      );
+      if (!feeRows?.[0]) {
+        return res.status(404).json({ message: 'سجل رسوم المكتب غير موجود' });
+      }
+      await (prisma as any).$executeRawUnsafe(
+        'UPDATE foreignOfficeFinancial SET isJournalPosted = 1, daftraJournalId = ?, journalPostedAt = NOW(3) WHERE id = ?',
+        journalNum,
+        Number(foreignOfficeFeeId)
+      );
+
+      try {
+        const parsedUserId = userId ? Number(userId) : null;
+        let validUserId: number | null = null;
+        if (parsedUserId) {
+          const u = await prisma.user.findUnique({ where: { id: parsedUserId }, select: { id: true } });
+          if (u) validUserId = u.id;
+        }
+        const fRow = feeRows[0];
+        const creditUsd = Number(fRow.credit || 0);
+        const debitUsd = Number(fRow.debit || 0);
+        const isDebitFee = debitUsd > 0 && creditUsd === 0;
+        const amountUsd = isDebitFee ? debitUsd : creditUsd;
+        const directionLabel = isDebitFee ? 'مستحق لنا (مدين)' : 'مستحق للمكتب (دائن)';
+        await (prisma as any).accountSystemLogs.create({
+          data: {
+            action: `تعيين قيد رسوم مكتب خارجي مرحل يدوياً (#${fRow.id})${fRow.contractNumber ? ` - عقد ${fRow.contractNumber}` : ''}`,
+            actionType: 'daftra_manual_entry',
+            actionStatus: 'success',
+            actionAmount: amountUsd * 3.75,
+            actionUserId: validUserId,
+            actionNotes: `تم نقل قيد رسوم المكتب الخارجي (${directionLabel}) لقائمة القيود المرحلة يدوياً (رقم القيد بدفترة: ${journalNum})${notes ? ` - ملاحظات: ${notes}` : ''}`
+          }
+        });
+      } catch {}
+
+      return res.status(200).json({
+        message: 'تم تعيين قيد رسوم المكتب الخارجي كمرحل يدوياً بنجاح',
+      });
+    }
 
     if (installmentPaymentId) {
       const payRows: any[] = await (prisma as any).$queryRawUnsafe(

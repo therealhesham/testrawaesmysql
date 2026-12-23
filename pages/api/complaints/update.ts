@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import prisma from 'lib/prisma';
+import { attachComplaintUsers } from 'lib/complaintUsersHelper';
 import { jwtDecode } from 'jwt-decode';
 
 const setCorsHeaders = (res: NextApiResponse) => {
@@ -59,26 +60,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       updateData.resolvedAt = new Date();
     }
 
-    const complaint = await prisma.complaint.update({
+    const rawComplaint = await prisma.complaint.update({
       where: { id: Number(id) },
       data: updateData,
-      include: {
-        createdBy: {
-          select: {
-            id: true,
-            username: true,
-            pictureurl: true,
-          }
-        },
-        assignedTo: {
-          select: {
-            id: true,
-            username: true,
-            pictureurl: true,
-          }
-        }
-      }
     });
+    const [complaint] = await attachComplaintUsers([rawComplaint]);
 
     return res.status(200).json({ success: true, complaint });
   } catch (error: any) {

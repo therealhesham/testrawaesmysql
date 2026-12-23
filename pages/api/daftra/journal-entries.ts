@@ -23,6 +23,7 @@ export default async function handler(
     orderId, 
     journalStage,
     installmentPaymentId,
+    foreignOfficeFeeId,
     expenseId,
     feedId,
     expenseType,
@@ -61,6 +62,22 @@ export default async function handler(
   }
 
   let expenseAttachmentUrl: string | null = req.body?.attachmentUrl || null;
+
+  if (foreignOfficeFeeId) {
+    try {
+      const feeRows: any[] = await (prisma as any).$queryRawUnsafe(
+        'SELECT id, isJournalPosted, daftraJournalId FROM foreignOfficeFinancial WHERE id = ? LIMIT 1',
+        Number(foreignOfficeFeeId)
+      );
+      if (feeRows?.[0]?.isJournalPosted) {
+        return res.status(400).json({
+          message: `تم ترحيل قيد رسوم المكتب الخارجي مسبقاً إلى دفترة برقم قيد #${feeRows[0].daftraJournalId || ''}`
+        });
+      }
+    } catch (checkErr) {
+      console.warn('Foreign office fee duplicate check warning:', checkErr);
+    }
+  }
 
   if (installmentPaymentId) {
     try {
@@ -276,7 +293,17 @@ export default async function handler(
     // Update order status and synced financial amounts in database as posted
     let expenseAttachmentUrl: string | null = req.body?.attachmentUrl || null;
 
-  if (installmentPaymentId) {
+  if (foreignOfficeFeeId) {
+      try {
+        await (prisma as any).$executeRawUnsafe(
+          'UPDATE foreignOfficeFinancial SET isJournalPosted = 1, daftraJournalId = ?, journalPostedAt = NOW(3) WHERE id = ?',
+          String(daftraJournalId || ''),
+          Number(foreignOfficeFeeId)
+        );
+      } catch (feeUpdateErr) {
+        console.error('Failed to update foreignOfficeFinancial daftraJournalId:', feeUpdateErr);
+      }
+    } else if (installmentPaymentId) {
       try {
         await (prisma as any).$executeRawUnsafe(
           'UPDATE OrderInstallmentPayment SET isJournalPosted = 1, daftraJournalId = ?, journalPostedAt = NOW(3) WHERE id = ?',
@@ -401,7 +428,9 @@ export default async function handler(
       
       await prisma.accountSystemLogs.create({
         data: {
-          action: feedId
+          action: foreignOfficeFeeId
+            ? `ترحيل قيد رسوم مكتب خارجي لدفترة (#${foreignOfficeFeeId})${displayContract ? ` - عقد #${displayContract}` : ''}`
+            : feedId
             ? `ترحيل قيد تغذية عهدة لدفترة (#${feedId})`
             : expenseId
             ? `ترحيل قيد مصروف عهدة لدفترة - ${expenseType || 'مصروف'} (#${expenseId})${displayContract ? ` - عقد #${displayContract}` : ''}`
@@ -411,7 +440,9 @@ export default async function handler(
           actionAmount: totalAmount ? Number(totalAmount) : (lines[0]?.debit ? Number(lines[0].debit) : null),
           actionClientId: validClientId,
           actionUserId: validUserId,
-          actionNotes: feedId
+          actionNotes: foreignOfficeFeeId
+            ? `تم ترحيل قيد رسوم مكتب خارجي إلى دفترة ERP بنجاح${daftraJournalId ? ` (رقم القيد بدفترة: #${daftraJournalId})` : ''} - المبلغ: ${totalAmount || lines[0]?.debit || 0} ر.س - البيان: ${notes || payload.Journal.description} - مركز التكلفة: ${costCenterName || 'غير محدد'}`
+            : feedId
             ? `تم ترحيل قيد تغذية عهدة إلى دفترة ERP بنجاح${daftraJournalId ? ` (رقم القيد بدفترة: #${daftraJournalId})` : ''} - المبلغ: ${totalAmount || lines[0]?.debit || 0} ر.س - البطاقة: ${expenseCard || 'غير محدد'} - البيان: ${notes || payload.Journal.description}`
             : expenseId
             ? `تم ترحيل قيد مصروف عهدة إلى دفترة ERP بنجاح${daftraJournalId ? ` (رقم القيد بدفترة: #${daftraJournalId})` : ''} - المبلغ: ${totalAmount || lines[0]?.debit || 0} ر.س - البطاقة: ${expenseCard || 'غير محدد'} - البيان: ${notes || payload.Journal.description}`

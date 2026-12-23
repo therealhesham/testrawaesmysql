@@ -4,6 +4,7 @@ import { X, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import Select from 'react-select';
 import GenderQuotaConfirmModal from 'components/GenderQuotaConfirmModal';
+import { WORKER_FEE_CATEGORIES } from 'lib/officeFeeSettings';
 
 interface Client {
   id: string;
@@ -40,6 +41,8 @@ interface FormData {
   contract: string;
   selectedHomemaidId?: number;
   city?: string;
+  isNamedWorker?: boolean | null;
+  workerFeeCategory?: string;
 }
 
 interface HomemaidSuggestion {
@@ -51,6 +54,8 @@ interface HomemaidSuggestion {
   age: number;
   passportNumber: string;
   office: string;
+  officeName?: string;
+  gender?: string | null;
   country: string;
   picture: any;
   relevanceScore?: number;
@@ -82,7 +87,12 @@ export default function AddSpecsForm({ clients, orderId, preSelectedClient, onCa
     orderDocument: '',
     contract: '',
     selectedHomemaidId: undefined,
+    isNamedWorker: null,
+    workerFeeCategory: '',
   });
+  const [selectedWorkerIsMale, setSelectedWorkerIsMale] = useState(false);
+  const [selectedWorkerOfficeHasFemaleNamed, setSelectedWorkerOfficeHasFemaleNamed] = useState(false);
+  const [selectedWorkerOfficeName, setSelectedWorkerOfficeName] = useState('');
   const [fileUploaded, setFileUploaded] = useState({
     orderDocument: false,
     contract: false,
@@ -552,6 +562,17 @@ const fetchSuggestions = async () => {
       experienceOption = 'Expert | خبرة ممتازة';
     }
     
+    const rawGender = String(suggestion.gender || '').trim().toLowerCase();
+    const isMale =
+      rawGender === 'male' ||
+      rawGender === 'm' ||
+      rawGender.includes('ذكر') ||
+      rawGender.includes('رجالي');
+    const resolvedOfficeName = suggestion.officeName || (suggestion.office !== 'غير محدد' ? suggestion.office : '') || '';
+    setSelectedWorkerIsMale(isMale);
+    setSelectedWorkerOfficeHasFemaleNamed(false);
+    setSelectedWorkerOfficeName(resolvedOfficeName);
+
     setFormData((prev) => ({
       ...prev,
       selectedHomemaidId: suggestion.id,
@@ -561,8 +582,21 @@ const fetchSuggestions = async () => {
       ExperienceYears: expYears,
       Experience: experienceOption,
       age: ageRange,
+      isNamedWorker: null,
+      workerFeeCategory: isMale ? '' : 'female_unnamed',
       // باقي البيانات تبقى كما هي ليتمكن المستخدم من إدخالها
     }));
+
+    if (!isMale && resolvedOfficeName) {
+      fetch(`/api/offices/financial_settings?officeName=${encodeURIComponent(resolvedOfficeName)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          setSelectedWorkerOfficeHasFemaleNamed(
+            data?.feeSettings?.categories?.female_named?.enabled === true
+          );
+        })
+        .catch(() => setSelectedWorkerOfficeHasFemaleNamed(false));
+    }
     
     // مسح أي أخطاء متعلقة بالحقول التي تم ملؤها
     setErrors((prev: any) => {
@@ -572,6 +606,8 @@ const fetchSuggestions = async () => {
       delete newErrors.ExperienceYears;
       delete newErrors.age;
       delete newErrors.selectedHomemaidId;
+      delete newErrors.isNamedWorker;
+      delete newErrors.workerFeeCategory;
       return newErrors;
     });
     
@@ -679,6 +715,21 @@ const fetchSuggestions = async () => {
       if (!formData.Religion) newErrors.Religion = 'الديانة مطلوبة';
       if (!formData.ExperienceYears || formData.ExperienceYears.trim() === '') newErrors.ExperienceYears = 'سنوات الخبرة مطلوبة';
       if (!formData.age || formData.age.trim() === '') newErrors.age = 'العمر مطلوب';
+    } else {
+      if (
+        !selectedWorkerIsMale &&
+        selectedWorkerOfficeHasFemaleNamed &&
+        formData.isNamedWorker !== true &&
+        formData.isNamedWorker !== false
+      ) {
+        newErrors.isNamedWorker = 'يرجى الإجابة على سؤال: هل العاملة معينة؟ (نعم أو لا)';
+      }
+      if (
+        selectedWorkerIsMale &&
+        !['male_named', 'male_unnamed', 'male_agency'].includes(String(formData.workerFeeCategory || ''))
+      ) {
+        newErrors.workerFeeCategory = 'يرجى اختيار نوع العقد الرجالي';
+      }
     }
 
     setErrors(newErrors);
@@ -693,7 +744,15 @@ const fetchSuggestions = async () => {
       return;
     }
     try {
-      let submitData = { ...formData } as any;
+      let submitData = {
+        ...formData,
+        isNamedWorker: Boolean(formData.isNamedWorker),
+        workerFeeCategory: selectedWorkerIsMale
+          ? formData.workerFeeCategory || ''
+          : formData.isNamedWorker
+            ? 'female_named'
+            : 'female_unnamed',
+      } as any;
       
       // Map selectedHomemaidId to HomemaidId for backend compatibility
       if (formData.selectedHomemaidId) {
@@ -1197,6 +1256,9 @@ const arabicRegionMap: { [key: string]: string } = {
               <button
                 type="button"
                 onClick={() => {
+                  setSelectedWorkerIsMale(false);
+                  setSelectedWorkerOfficeHasFemaleNamed(false);
+                  setSelectedWorkerOfficeName('');
                   setFormData((prev) => ({
                     ...prev,
                     selectedHomemaidId: undefined,
@@ -1205,6 +1267,8 @@ const arabicRegionMap: { [key: string]: string } = {
                     ExperienceYears: '',
                     Experience: '',
                     age: '',
+                    isNamedWorker: null,
+                    workerFeeCategory: '',
                   }));
                   setModalMessage('تم إلغاء اختيار العاملة. يمكنك الآن إدخال المواصفات يدوياً');
                   setShowSuccessModal(true);
@@ -1232,7 +1296,119 @@ const arabicRegionMap: { [key: string]: string } = {
                 <p className="text-sm text-gray-600 mb-1">العمر</p>
                 <p className="text-lg font-semibold text-teal-900">{formData.age} سنة</p>
               </div>
+              {selectedWorkerOfficeName && (
+                <div className="bg-white rounded-lg p-4 shadow-sm md:col-span-2 lg:col-span-4">
+                  <p className="text-sm text-gray-600 mb-1">المكتب الخارجي</p>
+                  <p className="text-base font-semibold text-teal-900">{selectedWorkerOfficeName}</p>
+                </div>
+              )}
             </div>
+
+            {/* Mandatory Female Named/Unnamed Question */}
+            {!selectedWorkerIsMale && selectedWorkerOfficeHasFemaleNamed && (
+              <div className={`mt-4 rounded-xl border p-4 bg-white ${errors.isNamedWorker ? 'border-red-400 bg-red-50/30' : 'border-gray-200'}`}>
+                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                  <div className="text-right">
+                    <label className="text-sm font-bold text-gray-900 flex items-center gap-1">
+                      <span>هل العاملة معينة؟</span>
+                      <span className="text-red-500">*</span>
+                    </label>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      العاملة المعينة هي العاملة التي يطلبها العميل بالاسم مسبقاً.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 w-full md:w-auto md:min-w-[300px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormData((prev) => ({ ...prev, isNamedWorker: true, workerFeeCategory: 'female_named' }));
+                        setErrors((prev: any) => { const n = { ...prev }; delete n.isNamedWorker; return n; });
+                      }}
+                      className={`h-11 px-4 rounded-lg border-2 text-sm font-bold transition-all cursor-pointer ${
+                        formData.isNamedWorker === true
+                          ? 'border-[#1A4D4F] bg-[#1A4D4F] text-white shadow-xs'
+                          : 'border-gray-300 bg-white text-gray-700 hover:border-[#1A4D4F]/60 hover:bg-teal-50/40'
+                      }`}
+                    >
+                      نعم (معينة)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormData((prev) => ({ ...prev, isNamedWorker: false, workerFeeCategory: 'female_unnamed' }));
+                        setErrors((prev: any) => { const n = { ...prev }; delete n.isNamedWorker; return n; });
+                      }}
+                      className={`h-11 px-4 rounded-lg border-2 text-sm font-bold transition-all cursor-pointer ${
+                        formData.isNamedWorker === false
+                          ? 'border-[#1A4D4F] bg-[#1A4D4F] text-white shadow-xs'
+                          : 'border-gray-300 bg-white text-gray-700 hover:border-[#1A4D4F]/60 hover:bg-teal-50/40'
+                      }`}
+                    >
+                      لا (غير معينة)
+                    </button>
+                  </div>
+                </div>
+                {errors.isNamedWorker && (
+                  <p className="text-red-500 text-xs mt-2 font-medium text-right">{errors.isNamedWorker}</p>
+                )}
+              </div>
+            )}
+
+            {/* Mandatory Male Contract Type Question */}
+            {selectedWorkerIsMale && (
+              <div className={`mt-4 rounded-xl border p-4 bg-white ${errors.workerFeeCategory ? 'border-red-400 bg-red-50/30' : 'border-gray-200'}`}>
+                <div className="text-right mb-3">
+                  <label className="text-sm font-bold text-gray-900 flex items-center gap-1">
+                    <span>نوع العقد (رجالي)</span>
+                    <span className="text-red-500">*</span>
+                  </label>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    يرجى تحديد نوع التعاقد بدقة لتحديد آلية الرسوم والقيود المحاسبية للمكتب الخارجي.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {WORKER_FEE_CATEGORIES.filter((c) => c.gender === 'male').map((opt) => {
+                    const active = formData.workerFeeCategory === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => {
+                          setFormData((prev) => ({
+                            ...prev,
+                            isNamedWorker: opt.key === 'male_named',
+                            workerFeeCategory: opt.key,
+                          }));
+                          setErrors((prev: any) => { const n = { ...prev }; delete n.workerFeeCategory; return n; });
+                        }}
+                        className={`text-right p-3.5 rounded-lg border-2 transition-all cursor-pointer ${
+                          active
+                            ? 'border-[#1A4D4F] bg-[#1A4D4F]/5 shadow-xs'
+                            : 'border-gray-200 bg-white hover:border-[#1A4D4F]/50 hover:bg-teal-50/30'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className={`text-sm font-bold ${active ? 'text-[#1A4D4F]' : 'text-gray-900'}`}>
+                            {opt.label}
+                          </span>
+                          <span
+                            className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                              active ? 'border-[#1A4D4F]' : 'border-gray-300'
+                            }`}
+                          >
+                            {active && <span className="w-2 h-2 rounded-full bg-[#1A4D4F]" />}
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-500 leading-relaxed">{opt.shortDesc}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+                {errors.workerFeeCategory && (
+                  <p className="text-red-500 text-xs mt-2 font-medium text-right">{errors.workerFeeCategory}</p>
+                )}
+              </div>
+            )}
             <div className="mt-4 bg-teal-100 border border-teal-300 rounded-lg p-3">
               <div className="flex items-center justify-center gap-2">
                 <AlertCircle className="w-5 h-5 text-teal-700" />

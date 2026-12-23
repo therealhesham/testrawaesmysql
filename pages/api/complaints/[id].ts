@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import prisma from 'lib/prisma';
+import { attachComplaintUsers } from 'lib/complaintUsersHelper';
 import { jwtDecode } from 'jwt-decode';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -33,41 +34,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     if (req.method === 'GET') {
       // جلب شكوى محددة
-      const complaint = await prisma.complaint.findUnique({
+      const rawComplaint = await prisma.complaint.findUnique({
         where: { id: Number(id) },
-        include: {
-          createdBy: {
-            select: {
-              id: true,
-              username: true,
-              pictureurl: true,
-              phonenumber: true,
-              role: {
-                select: {
-                  name: true
-                }
-              }
-            }
-          },
-          assignedTo: {
-            select: {
-              id: true,
-              username: true,
-              pictureurl: true,
-              phonenumber: true,
-              role: {
-                select: {
-                  name: true
-                }
-              }
-            }
-          }
-        }
       });
 
-      if (!complaint) {
+      if (!rawComplaint) {
         return res.status(404).json({ error: 'الشكوى غير موجودة' });
       }
+      const [complaint] = await attachComplaintUsers([rawComplaint]);
 
       // التحقق من الصلاحيات
       const canView = 

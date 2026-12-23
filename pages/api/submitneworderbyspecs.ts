@@ -33,6 +33,8 @@ export default async function handler(
     contract,
     HomemaidId, // This is the homemaid ID from the form (mapped from selectedHomemaidId)
     selectedHomemaidId, // Fallback for direct form submission
+    isNamedWorker,
+    workerFeeCategory,
   } = req.body;
 
   console.log('Submitting specs order data:', req.body);
@@ -120,6 +122,11 @@ export default async function handler(
       contract: contract || "",
       bookingstatus: "pending_external_office",
       clientID: clientID ? Number(clientID) : null,
+      isNamedWorker: Boolean(isNamedWorker),
+      workerFeeCategory:
+        typeof workerFeeCategory === 'string' && workerFeeCategory.trim()
+          ? workerFeeCategory.trim()
+          : null,
     };
 
     // Add homemaid connection if one is selected
@@ -174,6 +181,40 @@ export default async function handler(
         HomeMaid: true,
       },
     });
+
+    // Save officeFeeSnapshot on the order so the agreement at creation time is preserved
+    if (homemaidId) {
+      try {
+        const maidRow = await prisma.homemaid.findUnique({
+          where: { id: Number(homemaidId) },
+          select: { officeName: true, office: { select: { id: true, office: true } } },
+        });
+        const resolvedOfficeId = maidRow?.office?.id || null;
+        const resolvedOfficeName = maidRow?.office?.office || maidRow?.officeName || '';
+        const officeRows: any[] = resolvedOfficeId
+          ? await (prisma as any).$queryRawUnsafe(
+              'SELECT feeSettings FROM offices WHERE id = ? LIMIT 1',
+              resolvedOfficeId
+            )
+          : resolvedOfficeName
+            ? await (prisma as any).$queryRawUnsafe(
+                'SELECT feeSettings FROM offices WHERE office = ? LIMIT 1',
+                resolvedOfficeName
+              )
+            : [];
+        const rawFee = officeRows?.[0]?.feeSettings;
+        if (rawFee != null) {
+          const snapshotStr = typeof rawFee === 'string' ? rawFee : JSON.stringify(rawFee);
+          await (prisma as any).$executeRawUnsafe(
+            'UPDATE neworder SET officeFeeSnapshot = ? WHERE id = ?',
+            snapshotStr,
+            result.id
+          );
+        }
+      } catch (snapErr) {
+        console.warn('officeFeeSnapshot warning (specs):', snapErr);
+      }
+    }
 
 
      await prisma.arrivallist.create({

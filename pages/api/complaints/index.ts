@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import prisma from 'lib/prisma';
+import { attachComplaintUsers } from 'lib/complaintUsersHelper';
 import { jwtDecode } from 'jwt-decode';
 import eventBus from 'lib/eventBus';
 
@@ -53,38 +54,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         where.status = status;
       }
 
-      const complaints = await prisma.complaint.findMany({
+      const rawComplaints = await prisma.complaint.findMany({
         where,
-        include: {
-          createdBy: {
-            select: {
-              id: true,
-              username: true,
-              pictureurl: true,
-              role: {
-                select: {
-                  name: true
-                }
-              }
-            }
-          },
-          assignedTo: {
-            select: {
-              id: true,
-              username: true,
-              pictureurl: true,
-              role: {
-                select: {
-                  name: true
-                }
-              }
-            }
-          }
-        },
         orderBy: {
           createdAt: 'desc'
         }
       });
+      const complaints = await attachComplaintUsers(rawComplaints);
 
       // إحصائيات
       const stats = await prisma.complaint.groupBy({
@@ -206,36 +182,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         updateData.resolvedAt = new Date();
       }
 
-      const updatedComplaint = await prisma.complaint.update({
+      const updatedRaw = await prisma.complaint.update({
         where: { id: Number(id) },
         data: updateData,
-        include: {
-          createdBy: {
-            select: {
-              id: true,
-              username: true,
-              pictureurl: true,
-              role: {
-                select: {
-                  name: true
-                }
-              }
-            }
-          },
-          assignedTo: {
-            select: {
-              id: true,
-              username: true,
-              pictureurl: true,
-              role: {
-                select: {
-                  name: true
-                }
-              }
-            }
-          }
-        }
       });
+      const [updatedComplaint] = await attachComplaintUsers([updatedRaw]);
 
       // إرسال إشعار لصاحب الشكوى عند التحديث
       if (status && complaint.createdById !== userId) {

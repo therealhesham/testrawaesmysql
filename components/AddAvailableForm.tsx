@@ -1,8 +1,10 @@
 import { CashIcon, CreditCardIcon, CurrencyDollarIcon } from '@heroicons/react/outline';
 import axios from 'axios';
-import { X } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import GenderQuotaConfirmModal from 'components/GenderQuotaConfirmModal';
+import VisaModal, { ProfessionOption, VisaData, VisaModalNotification } from 'components/VisaModal';
+import { WORKER_FEE_CATEGORIES } from 'lib/officeFeeSettings';
 
 interface Client {
   id: string;
@@ -61,6 +63,8 @@ interface FormData {
   transferReceipt?: string;
   contract: string;
   visaId: string; // Added visa ID
+  isNamedWorker?: boolean | null;
+  workerFeeCategory?: string;
 }
 interface AddAvailableFormProps {
   clients: Client[];
@@ -91,7 +95,12 @@ const [formData, setFormData] = useState<FormData>({
   transferReceipt: '',
   contract: '',
   visaId: '',
+  isNamedWorker: null,
+  workerFeeCategory: '',
 });
+  const [selectedWorkerIsMale, setSelectedWorkerIsMale] = useState(false);
+  const [selectedWorkerOfficeHasFemaleNamed, setSelectedWorkerOfficeHasFemaleNamed] = useState(false);
+  const [selectedWorkerOfficeName, setSelectedWorkerOfficeName] = useState('');
   const [fileUploaded, setFileUploaded] = useState({
     orderDocument: false,
     transferReceipt: false,
@@ -141,6 +150,21 @@ const [justExtractedReceipt, setJustExtractedReceipt] = useState(false);
   const [availableVisas, setAvailableVisas] = useState<Visa[]>([]);
   const [isLoadingVisas, setIsLoadingVisas] = useState(false);
   const [selectedVisa, setSelectedVisa] = useState<Visa | null>(null);
+
+  // Add Visa Modal states
+  const [isVisaModalHidden, setIsVisaModalHidden] = useState(true);
+  const [visaNationalities, setVisaNationalities] = useState<Array<{ value: string; label: string }>>([]);
+  const [visaProfessions, setVisaProfessions] = useState<ProfessionOption[]>([]);
+  const [visaNotification, setVisaNotification] = useState<VisaModalNotification | null>(null);
+  const [newVisaInfo, setNewVisaInfo] = useState<VisaData>({
+    id: 0,
+    visaNumber: '',
+    gender: '',
+    profession: '',
+    visaFile: '',
+    nationality: '',
+    createdAt: '',
+  });
 
   // Unfit Homemaid Modal state
   const [showUnfitModal, setShowUnfitModal] = useState(false);
@@ -315,17 +339,23 @@ const handleHomemaidSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setHomemaidSuggestions([]);
     setShowHomemaidSuggestions(false);
     // Clear homemaid data when search term is cleared
+    setSelectedWorkerIsMale(false);
+    setSelectedWorkerOfficeHasFemaleNamed(false);
+    setSelectedWorkerOfficeName('');
     setFormData((prev) => ({
       ...prev,
       HomemaidId: '',
       Nationalitycopy: '',
       Religion: '',
+      isNamedWorker: null,
+      workerFeeCategory: '',
     }));
     setErrors((prev) => {
       const newErrors = { ...prev };
       delete newErrors.HomemaidId;
       delete newErrors.Nationalitycopy;
       delete newErrors.Religion;
+      delete newErrors.isNamedWorker;
       return newErrors;
     });
   }
@@ -346,10 +376,8 @@ const handleHomemaidSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSelectedVisa(null);
     setAvailableVisas([]);
     
-    // إذا كانت هناك جنسية محددة بالفعل، جلب التأشيرات المتاحة
-    if (formData.Nationalitycopy) {
-      fetchAvailableVisas(client.id, formData.Nationalitycopy);
-    }
+    // إذا كانت هناك جنسية محددة بالفعل، تحقق من توافق التأشيرات المتاحة
+    fetchAvailableVisas(client.id, formData.Nationalitycopy || undefined, formData.HomemaidId ? selectedWorkerIsMale : undefined);
     
     // Clear client-related errors
     setErrors((prev) => {
@@ -362,34 +390,131 @@ const handleHomemaidSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     });
   };
 
-  // Fetch available visas for client and nationality
-  const fetchAvailableVisas = async (clientId: string, nationality: string) => {
-    if (!clientId || !nationality) {
+  // Helper: normalize gender to 'male' | 'female' | ''
+  const normalizeGender = (g?: string | null): 'male' | 'female' | '' => {
+    const s = String(g || '').trim().toLowerCase();
+    if (!s) return '';
+    if (s === 'male' || s === 'm' || s.includes('ذكر') || s.includes('رجالي')) return 'male';
+    if (s === 'female' || s === 'f' || s.includes('أنث') || s.includes('انث') || s.includes('نسائ')) return 'female';
+    return '';
+  };
+
+  // Helper: check if a visa matches a worker's nationality & gender
+  const isVisaCompatibleWithWorker = (visa: Visa, workerNat?: string, workerIsMale?: boolean): boolean => {
+    if (!workerNat) return true;
+    const vNat = String(visa.nationality || '').trim().toLowerCase();
+    const wNat = String(workerNat || '').trim().toLowerCase();
+    if (!vNat || vNat !== wNat) return false;
+    if (typeof workerIsMale === 'boolean') {
+      const vGender = normalizeGender(visa.gender);
+      if (vGender && ((workerIsMale && vGender !== 'male') || (!workerIsMale && vGender !== 'female'))) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // Open inline Add Visa Modal pre-filled with the selected worker's nationality & gender
+  const openAddVisaModal = () => {
+    setNewVisaInfo({
+      id: 0,
+      visaNumber: '',
+      gender: formData.HomemaidId ? (selectedWorkerIsMale ? 'male' : 'female') : '',
+      profession: '',
+      visaFile: '',
+      nationality: formData.Nationalitycopy || '',
+      createdAt: '',
+    });
+    setIsVisaModalHidden(false);
+  };
+
+  // Load nationalities & professions for inline Add Visa modal
+  useEffect(() => {
+    fetch('/api/nationalities')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.success && Array.isArray(data.nationalities)) {
+          setVisaNationalities(
+            data.nationalities.map((nat: any) => ({
+              value: nat.Country || nat.value,
+              label: nat.Country || nat.label,
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/professions')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (Array.isArray(data)) setVisaProfessions(data);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Fetch ALL available visas for client and auto-select the best match
+  const fetchAvailableVisas = async (
+    clientId: string,
+    workerNationality?: string,
+    workerIsMale?: boolean,
+    preferLatest = false
+  ) => {
+    if (!clientId) {
       setAvailableVisas([]);
       return;
     }
 
     setIsLoadingVisas(true);
     try {
-      const response = await fetch(
-        `/api/clients/available-visas?clientId=${clientId}&nationality=${encodeURIComponent(nationality)}`
-      );
+      const response = await fetch(`/api/clients/available-visas?clientId=${clientId}`);
       if (response.ok) {
         const data = await response.json();
-        setAvailableVisas(data.visas || []);
-        
-        // إذا لم تكن هناك تأشيرات متاحة، اعرض رسالة خطأ
-        if (!data.visas || data.visas.length === 0) {
+        const visas: Visa[] = data.visas || [];
+        setAvailableVisas(visas);
+
+        if (visas.length === 0) {
+          setFormData((prev) => ({ ...prev, visaId: '' }));
+          setSelectedVisa(null);
           setErrors((prev) => ({
             ...prev,
-            visaId: `لا توجد تأشيرات متاحة بجنسية ${nationality} لهذا العميل`
+            visaId: 'لا توجد تأشيرات متاحة لهذا العميل، يرجى إضافة تأشيرة جديدة',
           }));
+          return;
+        }
+
+        if (workerNationality) {
+          const matching = visas.filter((v) =>
+            isVisaCompatibleWithWorker(v, workerNationality, workerIsMale)
+          );
+          if (matching.length > 0) {
+            const pick = preferLatest
+              ? matching[matching.length - 1]
+              : matching.find((v) => String(v.id) === String(formData.visaId)) || matching[0];
+            setFormData((prev) => ({ ...prev, visaId: String(pick.id) }));
+            setSelectedVisa(pick);
+            setErrors((prev) => {
+              const next = { ...prev };
+              delete next.visaId;
+              return next;
+            });
+          } else {
+            setFormData((prev) => ({ ...prev, visaId: '' }));
+            setSelectedVisa(null);
+            setErrors((prev) => ({
+              ...prev,
+              visaId: `التأشيرات المتاحة لا تناسب العاملة (${workerNationality}). يرجى إضافة تأشيرة مناسبة.`,
+            }));
+          }
         } else {
-          // امسح خطأ التأشيرة إذا كانت هناك تأشيرات متاحة
+          const pick = preferLatest
+            ? visas[visas.length - 1]
+            : visas.find((v) => String(v.id) === String(formData.visaId)) || visas[0];
+          setFormData((prev) => ({ ...prev, visaId: String(pick.id) }));
+          setSelectedVisa(pick);
           setErrors((prev) => {
-            const newErrors = { ...prev };
-            delete newErrors.visaId;
-            return newErrors;
+            const next = { ...prev };
+            delete next.visaId;
+            return next;
           });
         }
       } else {
@@ -397,7 +522,7 @@ const handleHomemaidSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         setAvailableVisas([]);
         setErrors((prev) => ({
           ...prev,
-          visaId: 'حدث خطأ أثناء جلب التأشيرات المتاحة'
+          visaId: 'حدث خطأ أثناء جلب التأشيرات المتاحة',
         }));
       }
     } catch (error) {
@@ -405,7 +530,7 @@ const handleHomemaidSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       setAvailableVisas([]);
       setErrors((prev) => ({
         ...prev,
-        visaId: 'حدث خطأ أثناء جلب التأشيرات المتاحة'
+        visaId: 'حدث خطأ أثناء جلب التأشيرات المتاحة',
       }));
     } finally {
       setIsLoadingVisas(false);
@@ -415,20 +540,80 @@ const handleHomemaidSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
   // Confirm homemaid selection logic
   const confirmHomemaidSelection = (homemaid: any) => {
     const nationality = homemaid.office?.Country || homemaid.Country || '';
+    const rawGender = String(homemaid?.gender || '').trim().toLowerCase();
+    const isMale =
+      rawGender === 'male' ||
+      rawGender === 'm' ||
+      rawGender.includes('ذكر') ||
+      rawGender.includes('رجالي');
+
+    const officeNameResolved = homemaid.office?.office || homemaid.officeName || '';
+    setSelectedWorkerIsMale(isMale);
+    setSelectedWorkerOfficeHasFemaleNamed(false);
+    setSelectedWorkerOfficeName(officeNameResolved);
+
     setFormData((prev) => ({
       ...prev,
       HomemaidId: homemaid.id,
       Nationalitycopy: nationality,
       Religion: homemaid.religion || '',
       visaId: '', // Reset visa selection
+      isNamedWorker: null,
+      workerFeeCategory: isMale ? '' : 'female_unnamed',
     }));
     setHomemaidSearchTerm(homemaid.Name);
     setShowHomemaidSuggestions(false);
     setSelectedVisa(null);
+
+    // Check if the worker's office provides the 'female_named' category
+    if (!isMale) {
+      const officeId = homemaid.office?.id;
+      const officeName = homemaid.office?.office || homemaid.officeName || '';
+      const query = officeId
+        ? `officeId=${encodeURIComponent(String(officeId))}`
+        : officeName
+          ? `officeName=${encodeURIComponent(String(officeName))}`
+          : '';
+      if (query) {
+        fetch(`/api/offices/financial_settings?${query}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            const hasFemaleNamed =
+              data?.feeSettings?.categories?.female_named?.enabled === true;
+            setSelectedWorkerOfficeHasFemaleNamed(hasFemaleNamed);
+          })
+          .catch(() => setSelectedWorkerOfficeHasFemaleNamed(false));
+      }
+    }
     
-    // جلب التأشيرات المتاحة بناءً على جنسية العاملة
-    if (formData.clientID && nationality) {
-      fetchAvailableVisas(formData.clientID, nationality);
+    // Auto-check compatibility against client's already-loaded visas
+    if (formData.clientID) {
+      if (availableVisas.length > 0) {
+        const matching = availableVisas.filter((v) =>
+          isVisaCompatibleWithWorker(v, nationality, isMale)
+        );
+        if (matching.length > 0) {
+          const keepCurrent = matching.find((v) => String(v.id) === String(formData.visaId));
+          const chosen = keepCurrent || matching[0];
+          setFormData((prev) => ({ ...prev, visaId: String(chosen.id) }));
+          setSelectedVisa(chosen);
+          setErrors((prev) => {
+            const next = { ...prev };
+            delete next.visaId;
+            return next;
+          });
+        } else {
+          // Deselect incompatible visa and ask employee to add/select a compatible one
+          setFormData((prev) => ({ ...prev, visaId: '' }));
+          setSelectedVisa(null);
+          setErrors((prev) => ({
+            ...prev,
+            visaId: `التأشيرة المحددة لا تناسب العاملة المختارة (${nationality}). يرجى اختيار تأشيرة مناسبة أو إضافة تأشيرة جديدة.`,
+          }));
+        }
+      } else {
+        fetchAvailableVisas(formData.clientID, nationality, isMale);
+      }
     }
     
     // Clear homemaid-related errors
@@ -437,6 +622,7 @@ const handleHomemaidSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       delete newErrors.HomemaidId;
       delete newErrors.Nationalitycopy;
       delete newErrors.Religion;
+      delete newErrors.isNamedWorker;
       return newErrors;
     });
 
@@ -547,6 +733,7 @@ const handleHomemaidSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         City: preSelectedClient.city || '',
       }));
       setClientSearchTerm(preSelectedClient.fullname);
+      fetchAvailableVisas(preSelectedClient.id);
     }
   }, [preSelectedClient]);
 
@@ -866,9 +1053,34 @@ const validateForm = () => {
     }
   }
 
+  // Mandatory named/unnamed check for female offices offering female_named
+  if (
+    homemaidID &&
+    !selectedWorkerIsMale &&
+    selectedWorkerOfficeHasFemaleNamed &&
+    formData.isNamedWorker !== true &&
+    formData.isNamedWorker !== false
+  ) {
+    newErrors.isNamedWorker = 'يرجى الإجابة على سؤال: هل العاملة معينة؟ (نعم أو لا)';
+  }
+
+  // Mandatory contract type check for ALL male workers
+  if (
+    homemaidID &&
+    selectedWorkerIsMale &&
+    !['male_named', 'male_unnamed', 'male_agency'].includes(String(formData.workerFeeCategory || ''))
+  ) {
+    newErrors.workerFeeCategory = 'يرجى اختيار نوع العقد الرجالي';
+  }
+
   // Visa validation
   if (!formData.visaId?.trim()) {
-    newErrors.visaId = 'يجب اختيار تأشيرة للطلب';
+    newErrors.visaId = 'يجب اختيار تأشيرة مناسبة للطلب';
+  } else if (formData.HomemaidId && formData.Nationalitycopy) {
+    const activeVisa = availableVisas.find((v) => String(v.id) === String(formData.visaId)) || selectedVisa;
+    if (activeVisa && !isVisaCompatibleWithWorker(activeVisa, formData.Nationalitycopy, selectedWorkerIsMale)) {
+      newErrors.visaId = `التأشيرة المحددة لا تناسب العاملة (${formData.Nationalitycopy}). يرجى اختيار أو إضافة تأشيرة مناسبة.`;
+    }
   }
 
   // Payment validation
@@ -956,6 +1168,12 @@ const validateForm = () => {
     try {
       const submitData: any = {
         ...formData,
+        isNamedWorker: Boolean(formData.isNamedWorker),
+        workerFeeCategory: !selectedWorkerIsMale
+          ? formData.isNamedWorker
+            ? 'female_named'
+            : 'female_unnamed'
+          : formData.workerFeeCategory || '',
         Nationality: formData.Nationalitycopy, // Map Nationalitycopy to Nationality for API
       };
       if (orderId) {
@@ -1174,249 +1392,509 @@ const arabicRegionMap: { [key: string]: string } = {
           <X className="w-6 h-6" />
         </button>
       </div>
-      <form onSubmit={handleSubmit} className="bg-white border border-gray-300 p-10 rounded">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 mb-10">
-          <div className="flex flex-col gap-2">
-            <label className="text-base">اسم العميل</label>
-            <div className="relative client-search-container">
+      <form onSubmit={handleSubmit} className="bg-white border border-gray-200 p-6 md:p-8 rounded-xl shadow-xs">
+        {/* Section 1: بيانات العميل واختيار التأشيرة */}
+        <div className="mb-6 rounded-xl border border-gray-200 bg-gray-50/40 p-5">
+          <div className="flex items-center gap-2 mb-4 pb-3 border-b border-gray-200">
+            <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#1A4D4F]/10 text-[#1A4D4F] text-sm font-bold">
+              1
+            </span>
+            <h2 className="text-base font-bold text-gray-800">بيانات العميل</h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="flex flex-col gap-1.5">
+              <label className="text-sm font-medium text-gray-700">اسم العميل</label>
+              <div className="relative client-search-container">
+                <input
+                  type="text"
+                  value={clientSearchTerm}
+                  onChange={handleClientSearchChange}
+                  onBlur={handleClientInputBlur}
+                  onFocus={() => !formData.clientID && clientSearchTerm.length >= 1 && setShowClientSuggestions(true)}
+                  placeholder="ابحث عن العميل بالاسم أو رقم الهاتف"
+                  readOnly={!!formData.clientID}
+                  disabled={isSubmitting}
+                  className={`w-full h-11 px-3.5 text-sm border rounded-lg text-right transition-colors ${
+                    errors.clientID ? 'border-red-500' : 'border-gray-300'
+                  } ${
+                    formData.clientID
+                      ? 'bg-gray-100 text-gray-700 cursor-not-allowed'
+                      : 'bg-white focus:border-teal-600 focus:ring-1 focus:ring-teal-600'
+                  } ${isSubmitting ? 'bg-gray-200 cursor-not-allowed' : ''}`}
+                />
+                {isSearchingClients && !formData.clientID && (
+                  <div className="absolute left-3 top-1/2 -translate-y-1/2">
+                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-teal-600"></div>
+                  </div>
+                )}
+
+                {/* Client Search Results Dropdown */}
+                {!formData.clientID && showClientSuggestions && clientSuggestions.length > 0 && (
+                  <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-60 overflow-y-auto">
+                    {clientSuggestions.map((client, index) => (
+                      <div
+                        key={index}
+                        onClick={() => handleClientSuggestionClick(client)}
+                        className="p-3 hover:bg-gray-100 cursor-pointer border-b border-gray-200 last:border-b-0"
+                      >
+                        <div className="font-medium text-sm">{client.fullname}</div>
+                        <div className="text-xs text-gray-500">{client.phonenumber} - {client.city}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {errors.clientID && <p className="text-red-500 text-xs">{errors.clientID}</p>}
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-sm font-medium text-gray-700">رقم العميل</label>
               <input
                 type="text"
-                value={clientSearchTerm}
-                onChange={handleClientSearchChange}
-                onBlur={handleClientInputBlur}
-                onFocus={() => !formData.clientID && clientSearchTerm.length >= 1 && setShowClientSuggestions(true)}
-                placeholder="ابحث عن العميل بالاسم أو رقم الهاتف"
-                readOnly={!!formData.clientID}
-                disabled={isSubmitting}
-                className={`w-full p-3 border ${
-                  errors.clientID ? 'border-red-500' : 'border-gray-300'
-                } rounded-md text-right ${
-                  formData.clientID 
-                    ? 'bg-gray-50 text-gray-500 cursor-not-allowed' 
-                    : 'focus:border-teal-500 focus:ring-1 focus:ring-teal-500'
-                } ${
-                  isSubmitting ? 'bg-gray-200 cursor-not-allowed' : formData.clientID ? '' : 'bg-gray-50'
+                name="PhoneNumber"
+                value={formData.PhoneNumber}
+                placeholder="رقم جوال العميل"
+                readOnly
+                className={`w-full h-11 px-3.5 text-sm bg-gray-100 border rounded-lg text-gray-700 text-right ${
+                  errors.PhoneNumber ? 'border-red-500' : 'border-gray-300'
                 }`}
               />
-              {isSearchingClients && !formData.clientID && (
-                <div className="absolute right-3 top-3">
-                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-teal-600"></div>
-                </div>
-              )}
-              
-              {/* Client Search Results Dropdown */}
-              {!formData.clientID && showClientSuggestions && clientSuggestions.length > 0 && (
-                <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-md shadow-lg max-h-60 overflow-y-auto">
-                  {clientSuggestions.map((client, index) => (
-                    <div
-                      key={index}
-                      onClick={() => handleClientSuggestionClick(client)}
-                      className="p-3 hover:bg-gray-100 cursor-pointer border-b border-gray-200 last:border-b-0"
-                    >
-                      <div className="font-medium text-md">{client.fullname}</div>
-                      <div className="text-sm text-gray-500">{client.phonenumber} - {client.city}</div>
-                    </div>
-                  ))}
-                </div>
-              )}
+              {errors.PhoneNumber && <p className="text-red-500 text-xs">{errors.PhoneNumber}</p>}
             </div>
-            {errors.clientID && <p className="text-red-500 text-xs mt-1">{errors.clientID}</p>}
-          </div>
-          <div className="flex flex-col gap-2">
-            <label className="text-base">رقم العميل</label>
-            <input
-              type="text"
-              name="PhoneNumber"
-              value={formData.PhoneNumber}
-              readOnly
-              className={`bg-gray-50 border ${
-                errors.PhoneNumber ? 'border-red-500' : 'border-gray-300'
-              } rounded p-3 text-base text-gray-500 text-right`}
-            />
-            {errors.PhoneNumber && <p className="text-red-500 text-xs mt-1">{errors.PhoneNumber}</p>}
-          </div>
-          <div className="flex flex-col gap-2">
-            <label className="text-base">مدينة العميل</label>
-            <input
-              type="text"
-              name="City"
-              placeholder="مدينة العميل"
-              value={arabicRegionMap[formData.City as keyof typeof arabicRegionMap] || formData.City || ''}
-              readOnly
-              className="bg-gray-50 border border-gray-300 rounded p-3 text-base text-gray-500 text-right"
-            />
-          </div>
-          <div className="flex flex-col gap-2">
-            <label className="text-base">اسم العاملة</label>
-            <div className="relative homemaid-search-container">
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-sm font-medium text-gray-700">مدينة العميل</label>
               <input
                 type="text"
-                value={homemaidSearchTerm}
-                onChange={handleHomemaidSearchChange}
-                onBlur={handleHomemaidInputBlur}
-                onFocus={() => homemaidSearchTerm.length >= 1 && setShowHomemaidSuggestions(true)}
-                placeholder="ابحث عن العاملة بالاسم"
-                disabled={isSubmitting}
-                className={`w-full p-3 border ${
-                  errors.HomemaidId ? 'border-red-500' : 'border-gray-300'
-                } rounded-md text-right focus:border-teal-500 focus:ring-1 focus:ring-teal-500 ${
-                  isSubmitting ? 'bg-gray-200 cursor-not-allowed' : 'bg-gray-50'
-                }`}
+                name="City"
+                placeholder="مدينة العميل"
+                value={arabicRegionMap[formData.City as keyof typeof arabicRegionMap] || formData.City || ''}
+                readOnly
+                className="w-full h-11 px-3.5 text-sm bg-gray-100 border border-gray-300 rounded-lg text-gray-700 text-right"
               />
-              {isSearchingHomemaids && (
-                <div className="absolute right-3 top-3">
-                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-teal-600"></div>
+            </div>
+          </div>
+
+          {/* Visa Selection Subsection inside Client Card */}
+          {formData.clientID && (
+            <div className="mt-5 pt-5 border-t border-gray-200">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h3 className="text-sm font-bold text-[#1A4D4F]">اختيار التأشيرة</h3>
+                <button
+                  type="button"
+                  onClick={openAddVisaModal}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-[#1A4D4F] bg-white text-[#1A4D4F] text-xs font-bold hover:bg-[#1A4D4F] hover:text-white transition-colors cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>إضافة تأشيرة جديدة</span>
+                </button>
+              </div>
+
+              {isLoadingVisas ? (
+                <div className="flex items-center justify-center gap-2 p-4 bg-white border border-gray-200 rounded-lg">
+                  <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-teal-600"></div>
+                  <span className="text-sm text-gray-600">جاري تحميل التأشيرات المتاحة...</span>
                 </div>
+              ) : availableVisas.length === 0 ? (
+                <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg flex flex-col sm:flex-row items-center justify-between gap-3">
+                  <div className="text-right">
+                    <p className="text-sm text-amber-800 font-bold">
+                      لا توجد تأشيرات متاحة لهذا العميل حالياً
+                    </p>
+                    <p className="text-xs text-amber-700 mt-0.5">
+                      يمكنك إضافة تأشيرة جديدة مباشرة من هنا ومتابعة إنشاء الطلب.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openAddVisaModal}
+                    className="inline-flex items-center gap-1.5 h-10 px-4 rounded-lg bg-[#1A4D4F] text-white text-xs font-bold hover:bg-[#164044] transition-colors shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>إضافة تأشيرة مناسبة</span>
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {formData.HomemaidId &&
+                    !availableVisas.some((v) =>
+                      isVisaCompatibleWithWorker(v, formData.Nationalitycopy, selectedWorkerIsMale)
+                    ) && (
+                      <div className="mb-3 p-3.5 bg-red-50 border border-red-200 rounded-lg flex flex-col sm:flex-row items-center justify-between gap-3">
+                        <div className="text-right">
+                          <p className="text-sm text-red-700 font-bold">
+                            لا توجد تأشيرة متطابقة مع العاملة المختارة ({formData.Nationalitycopy})
+                          </p>
+                          <p className="text-xs text-red-600 mt-0.5">
+                            تم إلغاء التحديد تلقائياً. يرجى إضافة تأشيرة جديدة مطابقة للعاملة.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={openAddVisaModal}
+                          className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700 transition-colors shrink-0 cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>إضافة تأشيرة مناسبة</span>
+                        </button>
+                      </div>
+                    )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {availableVisas.map((visa) => {
+                      const isCompatible = !formData.HomemaidId
+                        ? true
+                        : isVisaCompatibleWithWorker(visa, formData.Nationalitycopy, selectedWorkerIsMale);
+                      const isSelected = formData.visaId === visa.id.toString();
+
+                      return (
+                        <div
+                          key={visa.id}
+                          onClick={() => {
+                            if (!isCompatible) {
+                              setErrors((prev) => ({
+                                ...prev,
+                                visaId: `هذه التأشيرة (${visa.nationality}) لا تطابق العاملة المختارة (${formData.Nationalitycopy}). يرجى اختيار أو إضافة تأشيرة مناسبة.`,
+                              }));
+                              return;
+                            }
+                            setFormData((prev) => ({ ...prev, visaId: visa.id.toString() }));
+                            setSelectedVisa(visa);
+                            setErrors((prev) => {
+                              const newErrors = { ...prev };
+                              delete newErrors.visaId;
+                              return newErrors;
+                            });
+                          }}
+                          className={`p-4 border-2 rounded-lg transition-all ${
+                            !isCompatible
+                              ? 'border-gray-200 bg-gray-100/70 opacity-70 cursor-not-allowed'
+                              : isSelected
+                                ? 'border-teal-600 bg-teal-50/70 shadow-xs cursor-pointer'
+                                : 'border-gray-200 bg-white hover:border-teal-400 cursor-pointer'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between mb-1">
+                            <div className="flex-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h4 className="font-bold text-sm text-gray-800">
+                                  رقم التأشيرة: {visa.visaNumber || 'غير محدد'}
+                                </h4>
+                                {!isCompatible && (
+                                  <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                    غير مطابقة للعاملة
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-gray-600 mt-1">
+                                الجنسية: <span className="font-medium text-gray-800">{visa.nationality}</span>
+                              </p>
+                              {visa.profession && (
+                                <p className="text-xs text-gray-600 mt-0.5">
+                                  المهنة: <span className="font-medium text-gray-800">{visa.profession}</span>
+                                </p>
+                              )}
+                              {visa.gender && (
+                                <p className="text-xs text-gray-600 mt-0.5">
+                                  الجنس:{' '}
+                                  <span className="font-medium text-gray-800">
+                                    {normalizeGender(visa.gender) === 'male'
+                                      ? 'ذكر'
+                                      : normalizeGender(visa.gender) === 'female'
+                                        ? 'أنثى'
+                                        : visa.gender}
+                                  </span>
+                                </p>
+                              )}
+                            </div>
+                            {isSelected && isCompatible && (
+                              <div className="flex-shrink-0 mr-2">
+                                <svg className="w-5 h-5 text-teal-600" fill="currentColor" viewBox="0 0 20 20">
+                                  <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+                                </svg>
+                              </div>
+                            )}
+                          </div>
+                          {visa.visaFile && (
+                            <a
+                              href={visa.visaFile}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="text-xs text-teal-600 hover:underline inline-block mt-2"
+                            >
+                              عرض ملف التأشيرة
+                            </a>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
               )}
-              
-              {/* Homemaid Search Results Dropdown */}
-              {showHomemaidSuggestions && homemaidSuggestions.length > 0 && (
-                <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-md shadow-lg max-h-60 overflow-y-auto">
-                  {homemaidSuggestions.map((homemaid, index) => (
-                    <div
-                      key={index}
-                      onClick={() => handleHomemaidSuggestionClick(homemaid)}
-                      className="p-3 hover:bg-gray-100 cursor-pointer border-b border-gray-200 last:border-b-0"
-                    >
-                      <div className="font-medium text-md">{homemaid.Name}</div>
-                      <div className="text-sm text-gray-500">{homemaid.Country} - {homemaid.religion}</div>
-                    </div>
-                  ))}
-                </div>
+
+              {errors.visaId && (
+                <p className="text-red-500 text-xs mt-3 text-center font-medium">{errors.visaId}</p>
               )}
             </div>
-            {errors.HomemaidId && <p className="text-red-500 text-xs mt-1">{errors.HomemaidId}</p>}
-          </div>
-          <div className="flex flex-col gap-2">
-            <label className="text-base">رقم العاملة</label>
-            <input
-              type="text"
-              value={formData.HomemaidId || ''}
-              readOnly
-              className="bg-gray-50 border border-gray-300 rounded p-3 text-base text-gray-500 text-right"
-            />
-          </div>
-          <div className="flex flex-col gap-2">
-            <label className="text-base">جنسية العاملة</label>
-            <input
-              type="text"
-              name="Nationalitycopy"
-              value={formData.Nationalitycopy}
-              readOnly
-              className={`bg-gray-50 border ${
-                errors.Nationalitycopy ? 'border-red-500' : 'border-gray-300'
-              } rounded p-3 text-base text-gray-500 text-right`}
-            />
-            {errors.Nationalitycopy && <p className="text-red-500 text-xs mt-1">{errors.Nationalitycopy}</p>}
-          </div>
-          <div className="flex flex-col gap-2">
-            <label className="text-base">ديانة العاملة</label>
-            <input
-              type="text"
-              name="Religion"
-              value={formData.Religion}
-              readOnly
-              className={`bg-gray-50 border ${
-                errors.Religion ? 'border-red-500' : 'border-gray-300'
-              } rounded p-3 text-base text-gray-500 text-right`}
-            />
-            {errors.Religion && <p className="text-red-500 text-xs mt-1">{errors.Religion}</p>}
-          </div>
+          )}
+
+          {!formData.clientID && (
+            <div className="mt-4 p-3 bg-amber-50 border border-amber-200 rounded-lg text-center">
+              <p className="text-xs text-amber-800">اختر العميل أولاً لعرض تأشيراته المتاحة تلقائياً</p>
+            </div>
+          )}
         </div>
 
-        {/* Visa Selection Section */}
-        {formData.clientID && formData.Nationalitycopy && (
-          <div className="mb-10 p-6 bg-blue-50 border border-blue-200 rounded-lg">
-            <h2 className="text-lg font-semibold mb-4 text-blue-900">اختيار التأشيرة</h2>
-            
-            {isLoadingVisas ? (
-              <div className="flex items-center justify-center gap-2 p-4">
-                <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-teal-600"></div>
-                <span className="text-gray-600">جاري تحميل التأشيرات المتاحة...</span>
-              </div>
-            ) : availableVisas.length === 0 ? (
-              <div className="p-4 bg-red-50 border border-red-200 rounded text-center">
-                <p className="text-red-600 font-medium">
-                  لا توجد تأشيرات متاحة بجنسية {formData.Nationalitycopy} لهذا العميل
-                </p>
-                <p className="text-sm text-red-500 mt-2">
-                  يرجى التأكد من إضافة تأشيرة للعميل بنفس جنسية العاملة المختارة
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {availableVisas.map((visa) => (
-                  <div
-                    key={visa.id}
-                    onClick={() => {
-                      setFormData((prev) => ({ ...prev, visaId: visa.id.toString() }));
-                      setSelectedVisa(visa);
-                      setErrors((prev) => {
-                        const newErrors = { ...prev };
-                        delete newErrors.visaId;
-                        return newErrors;
-                      });
-                    }}
-                    className={`p-4 border-2 rounded-lg cursor-pointer transition-all ${
-                      formData.visaId === visa.id.toString()
-                        ? 'border-teal-600 bg-teal-50 shadow-md'
-                        : 'border-gray-300 bg-white hover:border-teal-400 hover:shadow'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between mb-2">
-                      <div className="flex-1">
-                        <h3 className="font-semibold text-lg text-gray-800">
-                          رقم التأشيرة: {visa.visaNumber || 'غير محدد'}
-                        </h3>
-                        <p className="text-sm text-gray-600 mt-1">
-                          الجنسية: <span className="font-medium">{visa.nationality}</span>
-                        </p>
-                        {visa.profession && (
-                          <p className="text-sm text-gray-600">
-                            المهنة: <span className="font-medium">{visa.profession}</span>
-                          </p>
-                        )}
-                        {visa.gender && (
-                          <p className="text-sm text-gray-600">
-                            الجنس: <span className="font-medium">{visa.gender}</span>
-                          </p>
-                        )}
-                      </div>
-                      {formData.visaId === visa.id.toString() && (
-                        <div className="flex-shrink-0 mr-2">
-                          <svg className="w-6 h-6 text-teal-600" fill="currentColor" viewBox="0 0 20 20">
-                            <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                          </svg>
-                        </div>
-                      )}
-                    </div>
-                    {visa.visaFile && (
-                      <a
-                        href={visa.visaFile}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="text-xs text-teal-600 hover:underline inline-block mt-2"
-                      >
-                        عرض ملف التأشيرة
-                      </a>
-                    )}
+        {/* Section 2: بيانات العاملة والمكتب الخارجي */}
+        <div className="mb-6 rounded-xl border border-gray-200 bg-gray-50/40 p-5">
+          <div className="flex items-center gap-2 mb-4 pb-3 border-b border-gray-200">
+            <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#1A4D4F]/10 text-[#1A4D4F] text-sm font-bold">
+              2
+            </span>
+            <h2 className="text-base font-bold text-gray-800">بيانات العاملة</h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="flex flex-col gap-1.5">
+              <label className="text-sm font-medium text-gray-700">اسم العاملة</label>
+              <div className="relative homemaid-search-container">
+                <input
+                  type="text"
+                  value={homemaidSearchTerm}
+                  onChange={handleHomemaidSearchChange}
+                  onBlur={handleHomemaidInputBlur}
+                  onFocus={() => homemaidSearchTerm.length >= 1 && setShowHomemaidSuggestions(true)}
+                  placeholder="ابحث عن العاملة بالاسم"
+                  disabled={isSubmitting}
+                  className={`w-full h-11 px-3.5 text-sm border rounded-lg text-right transition-colors focus:border-teal-600 focus:ring-1 focus:ring-teal-600 ${
+                    errors.HomemaidId ? 'border-red-500' : 'border-gray-300'
+                  } ${isSubmitting ? 'bg-gray-200 cursor-not-allowed' : 'bg-white'}`}
+                />
+                {isSearchingHomemaids && (
+                  <div className="absolute left-3 top-1/2 -translate-y-1/2">
+                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-teal-600"></div>
                   </div>
-                ))}
+                )}
+
+                {/* Homemaid Search Results Dropdown */}
+                {showHomemaidSuggestions && homemaidSuggestions.length > 0 && (
+                  <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-60 overflow-y-auto">
+                    {homemaidSuggestions.map((homemaid, index) => (
+                      <div
+                        key={index}
+                        onClick={() => handleHomemaidSuggestionClick(homemaid)}
+                        className="p-3 hover:bg-gray-100 cursor-pointer border-b border-gray-200 last:border-b-0"
+                      >
+                        <div className="font-medium text-sm">{homemaid.Name}</div>
+                        <div className="text-xs text-gray-500">{homemaid.Country} - {homemaid.religion}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-            )}
-            
-            {errors.visaId && (
-              <p className="text-red-500 text-sm mt-3 text-center font-medium">{errors.visaId}</p>
-            )}
+              {errors.HomemaidId && <p className="text-red-500 text-xs">{errors.HomemaidId}</p>}
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-sm font-medium text-gray-700">رقم العاملة</label>
+              <input
+                type="text"
+                value={formData.HomemaidId || ''}
+                placeholder="رقم العاملة"
+                readOnly
+                className="w-full h-11 px-3.5 text-sm bg-gray-100 border border-gray-300 rounded-lg text-gray-700 text-right"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-sm font-medium text-gray-700">جنسية العاملة</label>
+              <input
+                type="text"
+                name="Nationalitycopy"
+                value={formData.Nationalitycopy}
+                placeholder="جنسية العاملة"
+                readOnly
+                className={`w-full h-11 px-3.5 text-sm bg-gray-100 border rounded-lg text-gray-700 text-right ${
+                  errors.Nationalitycopy ? 'border-red-500' : 'border-gray-300'
+                }`}
+              />
+              {errors.Nationalitycopy && <p className="text-red-500 text-xs">{errors.Nationalitycopy}</p>}
+            </div>
           </div>
-        )}
-        
-        {!formData.clientID && (
-          <div className="mb-10 p-4 bg-yellow-50 border border-yellow-200 rounded text-center">
-            <p className="text-yellow-700">يرجى اختيار العميل والعاملة أولاً لعرض التأشيرات المتاحة</p>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+            <div className="flex flex-col gap-1.5">
+              <label className="text-sm font-medium text-gray-700">ديانة العاملة</label>
+              <input
+                type="text"
+                name="Religion"
+                value={formData.Religion}
+                placeholder="ديانة العاملة"
+                readOnly
+                className={`w-full h-11 px-3.5 text-sm bg-gray-100 border rounded-lg text-gray-700 text-right ${
+                  errors.Religion ? 'border-red-500' : 'border-gray-300'
+                }`}
+              />
+              {errors.Religion && <p className="text-red-500 text-xs">{errors.Religion}</p>}
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-sm font-medium text-gray-700">المكتب الخارجي</label>
+              <input
+                type="text"
+                value={selectedWorkerOfficeName}
+                placeholder="المكتب الخارجي التابع للعاملة"
+                readOnly
+                className="w-full h-11 px-3.5 text-sm bg-gray-100 border border-gray-300 rounded-lg text-gray-700 text-right"
+              />
+            </div>
           </div>
-        )}
+
+          {/* Mandatory Male Contract Type Question */}
+          {formData.HomemaidId && selectedWorkerIsMale && (
+            <div className="mt-5 pt-5 border-t border-gray-200">
+              <div
+                className={`rounded-xl border p-4 bg-white transition-colors ${
+                  errors.workerFeeCategory ? 'border-red-400 bg-red-50/30' : 'border-gray-200'
+                }`}
+              >
+                <div className="text-right mb-3">
+                  <label className="text-sm font-bold text-gray-900 flex items-center gap-1">
+                    <span>نوع العقد (رجالي)</span>
+                    <span className="text-red-500">*</span>
+                  </label>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    يرجى تحديد نوع التعاقد بدقة لتحديد آلية الرسوم والقيود المحاسبية للمكتب الخارجي.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {WORKER_FEE_CATEGORIES.filter((c) => c.gender === 'male').map((opt) => {
+                    const active = formData.workerFeeCategory === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => {
+                          setFormData((prev) => ({
+                            ...prev,
+                            isNamedWorker: opt.key === 'male_named',
+                            workerFeeCategory: opt.key,
+                          }));
+                          setErrors((prev) => {
+                            const next = { ...prev };
+                            delete next.workerFeeCategory;
+                            return next;
+                          });
+                        }}
+                        className={`text-right p-3.5 rounded-lg border-2 transition-all cursor-pointer ${
+                          active
+                            ? 'border-[#1A4D4F] bg-[#1A4D4F]/5 shadow-xs'
+                            : 'border-gray-200 bg-white hover:border-[#1A4D4F]/50 hover:bg-teal-50/30'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className={`text-sm font-bold ${active ? 'text-[#1A4D4F]' : 'text-gray-900'}`}>
+                            {opt.label}
+                          </span>
+                          <span
+                            className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                              active ? 'border-[#1A4D4F]' : 'border-gray-300'
+                            }`}
+                          >
+                            {active && <span className="w-2 h-2 rounded-full bg-[#1A4D4F]" />}
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-500 leading-relaxed">{opt.shortDesc}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {errors.workerFeeCategory && (
+                  <p className="text-red-500 text-xs mt-2 font-medium text-right">{errors.workerFeeCategory}</p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Mandatory Named/Unnamed Question */}
+          {formData.HomemaidId && !selectedWorkerIsMale && selectedWorkerOfficeHasFemaleNamed && (
+            <div
+              className={`mt-5 pt-5 border-t border-gray-200`}
+            >
+              <div
+                className={`rounded-xl border p-4 bg-white transition-colors ${
+                  errors.isNamedWorker ? 'border-red-400 bg-red-50/30' : 'border-gray-200'
+                }`}
+              >
+                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                  <div className="text-right">
+                    <label className="text-sm font-bold text-gray-900 flex items-center gap-1">
+                      <span>هل العاملة معينة؟</span>
+                      <span className="text-red-500">*</span>
+                    </label>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      العاملة المعينة هي العاملة التي يطلبها العميل بالاسم مسبقاً.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 w-full md:w-auto md:min-w-[300px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormData((prev) => ({
+                          ...prev,
+                          isNamedWorker: true,
+                          workerFeeCategory: 'female_named',
+                        }));
+                        setErrors((prev) => {
+                          const next = { ...prev };
+                          delete next.isNamedWorker;
+                          return next;
+                        });
+                      }}
+                      className={`h-11 px-4 rounded-lg border-2 text-sm font-bold transition-all cursor-pointer ${
+                        formData.isNamedWorker === true
+                          ? 'border-[#1A4D4F] bg-[#1A4D4F] text-white shadow-xs'
+                          : 'border-gray-300 bg-white text-gray-700 hover:border-[#1A4D4F]/60 hover:bg-teal-50/40'
+                      }`}
+                    >
+                      نعم (معينة)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormData((prev) => ({
+                          ...prev,
+                          isNamedWorker: false,
+                          workerFeeCategory: 'female_unnamed',
+                        }));
+                        setErrors((prev) => {
+                          const next = { ...prev };
+                          delete next.isNamedWorker;
+                          return next;
+                        });
+                      }}
+                      className={`h-11 px-4 rounded-lg border-2 text-sm font-bold transition-all cursor-pointer ${
+                        formData.isNamedWorker === false
+                          ? 'border-[#1A4D4F] bg-[#1A4D4F] text-white shadow-xs'
+                          : 'border-gray-300 bg-white text-gray-700 hover:border-[#1A4D4F]/60 hover:bg-teal-50/40'
+                      }`}
+                    >
+                      لا (غير معينة)
+                    </button>
+                  </div>
+                </div>
+                {errors.isNamedWorker && (
+                  <p className="text-red-500 text-xs mt-2 font-medium text-right">{errors.isNamedWorker}</p>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
 
       {/* Invoice Layout */}
       <div className="mb-8 bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
@@ -1974,6 +2452,45 @@ const arabicRegionMap: { [key: string]: string } = {
         onConfirm={handleGenderQuotaConfirm}
         onCancel={closeGenderQuotaModal}
       />
+
+      {/* Inline Add Visa Modal */}
+      {formData.clientID && (
+        <VisaModal
+          isHidden={isVisaModalHidden}
+          setIsHidden={setIsVisaModalHidden}
+          visaInfo={newVisaInfo}
+          setVisaInfo={setNewVisaInfo}
+          fetchVisas={() => {
+            fetchAvailableVisas(
+              formData.clientID,
+              formData.Nationalitycopy || undefined,
+              formData.HomemaidId ? selectedWorkerIsMale : undefined,
+              true
+            );
+          }}
+          setNotification={(notif) => {
+            setVisaNotification(notif);
+            if (notif) {
+              setTimeout(() => setVisaNotification(null), 4000);
+            }
+          }}
+          clientId={String(formData.clientID)}
+          nationalities={visaNationalities}
+          professions={visaProfessions}
+        />
+      )}
+
+      {visaNotification && (
+        <div
+          className={`fixed bottom-6 left-6 z-[1100] px-4 py-3 rounded-xl shadow-lg border text-sm font-bold ${
+            visaNotification.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          {visaNotification.message}
+        </div>
+      )}
 
       {/* Unfit Homemaid Confirmation Modal */}
       {showUnfitModal && unfitHomemaid && (

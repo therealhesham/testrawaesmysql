@@ -46,7 +46,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     TaxAmount,
     InsuranceAmount,
     PromissoryNoteAmount,
-    transferReceipt
+    transferReceipt,
+    isNamedWorker,
+    workerFeeCategory
   } = req.body;
 
   try {
@@ -260,6 +262,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         TaxAmount: TaxAmount == null ? undefined : Number(TaxAmount),
         InsuranceAmount: (PaymentMethod !== 'cash' && PaymentMethod !== 'كاش' && InsuranceAmount !== undefined && InsuranceAmount !== '') ? Number(InsuranceAmount) : null,
         PromissoryNoteAmount: (PaymentMethod !== 'cash' && PaymentMethod !== 'كاش' && PromissoryNoteAmount !== undefined && PromissoryNoteAmount !== '') ? Number(PromissoryNoteAmount) : null,
+        isNamedWorker: Boolean(isNamedWorker),
+        workerFeeCategory: typeof workerFeeCategory === 'string' && workerFeeCategory.trim() ? workerFeeCategory.trim() : null,
         visa: {
           connect: {
             id: Number(visaId)
@@ -272,8 +276,43 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           },
         },
         HomeMaid: { connect: { id: HomemaidId } },
-      },
+      } as any,
     });
+
+    // Save a frozen snapshot of the office's current feeSettings on the new order
+    if (HomemaidId) {
+      try {
+        const hm = await prisma.homemaid.findUnique({
+          where: { id: Number(HomemaidId) },
+          select: { officeName: true, office: { select: { id: true } } },
+        });
+        let targetOfficeId = hm?.office?.id ? Number(hm.office.id) : null;
+        if (!targetOfficeId && hm?.officeName) {
+          const fo = await prisma.offices.findFirst({
+            where: { office: hm.officeName },
+            select: { id: true },
+          });
+          if (fo) targetOfficeId = fo.id;
+        }
+        if (targetOfficeId) {
+          const feeRows: any[] = await (prisma as any).$queryRawUnsafe(
+            'SELECT feeSettings FROM offices WHERE id = ? LIMIT 1',
+            targetOfficeId
+          );
+          const rawFee = feeRows?.[0]?.feeSettings;
+          if (rawFee != null) {
+            const snapshotStr = typeof rawFee === 'string' ? rawFee : JSON.stringify(rawFee);
+            await (prisma as any).$executeRawUnsafe(
+              'UPDATE neworder SET officeFeeSnapshot = ? WHERE id = ?',
+              snapshotStr,
+              result.id
+            );
+          }
+        }
+      } catch (snapErr) {
+        console.warn('officeFeeSnapshot warning:', snapErr);
+      }
+    }
 
     // ✅ تحضير البيانات للخلفية قبل setImmediate
     let token: any = null;
