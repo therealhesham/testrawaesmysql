@@ -1,6 +1,7 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import Layout from 'example/containers/Layout';
+import { useSidebar } from 'utils/sidebarcontext';
 import { jwtDecode } from 'jwt-decode';
 import ExcelJS from 'exceljs';
 import jsPDF from 'jspdf';
@@ -25,6 +26,10 @@ import {
   Eye,
   X,
   Columns,
+  Edit3,
+  ArrowUp,
+  ArrowDown,
+  ChevronsUp,
 } from 'lucide-react';
 import {
   DndContext,
@@ -54,6 +59,8 @@ export interface WorkersDirectoryProps {
   };
 }
 
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
 interface WorkerRow {
   id: number;
   Name: string;
@@ -65,6 +72,7 @@ interface WorkerRow {
   PassportStart: string;
   PassportEnd: string;
   displayOrder: number;
+  displayRank?: number | null;
   isApproved: boolean;
   isReserved: boolean;
   Picture: string | null;
@@ -117,6 +125,29 @@ function calculateAge(birthDate?: string | null): string {
   return `${age} سنة`;
 }
 
+function resolveExplicitGender(raw?: string | null): 'male' | 'female' | 'unspecified' {
+  const g = String(raw || '').trim().toLowerCase();
+  if (!g) return 'unspecified';
+  if (g === 'male' || g === 'm' || g === 'ذكر' || g === 'رجالي') return 'male';
+  if (g === 'female' || g === 'f' || g === 'أنثى' || g === 'انثى' || g === 'نسائي') return 'female';
+  return 'unspecified';
+}
+
+function renderGenderIndicator(rawGender?: string | null) {
+  const resolved = resolveExplicitGender(rawGender);
+  if (resolved === 'unspecified') {
+    return (
+      <span
+        className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-gray-100 text-gray-500 border border-gray-200 leading-none shrink-0"
+        title="الجنس غير محدد في قاعدة البيانات"
+      >
+        غير محدد
+      </span>
+    );
+  }
+  return renderGenderIcon(resolved === 'male');
+}
+
 function renderGenderIcon(isMale: boolean) {
   return isMale ? (
     <svg
@@ -155,29 +186,37 @@ function renderGenderIcon(isMale: boolean) {
 
 interface SortableRowProps {
   item: WorkerRow;
+  rank: number | null;
+  tier1Count: number;
   isMaleMode: boolean;
   isSelected: boolean;
+  isRecentlyMoved: boolean;
   onToggleSelect: (id: number) => void;
   visibleColumns: ColKey[];
   hasDeletePermission: boolean;
   onNavigateProfile: (id: number) => void;
-  onDisplayOrderChange: (id: number, val: string) => void;
+  onMoveToRank: (id: number, targetRank: number) => void;
   onDeleteSingle: (id: number) => void;
 }
 
 const SortableWorkerRow: React.FC<SortableRowProps> = ({
   item,
+  rank,
+  tier1Count,
   isMaleMode,
   isSelected,
+  isRecentlyMoved,
   onToggleSelect,
   visibleColumns,
   hasDeletePermission,
   onNavigateProfile,
-  onDisplayOrderChange,
+  onMoveToRank,
   onDeleteSingle,
 }) => {
+  const isTier1 = rank != null && !item.isReserved && item.isApproved;
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: item.id,
+    disabled: !isTier1,
   });
 
   const style: React.CSSProperties = {
@@ -189,9 +228,14 @@ const SortableWorkerRow: React.FC<SortableRowProps> = ({
   return (
     <tr
       ref={setNodeRef}
+      data-worker-id={item.id}
       style={style}
-      className={`border-b border-gray-200 last:border-b-0 transition-colors ${
-        isSelected ? 'bg-teal-50/60' : 'bg-white hover:bg-gray-50/90'
+      className={`border-b border-gray-200 last:border-b-0 transition-colors duration-700 ${
+        isRecentlyMoved
+          ? 'bg-teal-50/95 shadow-[inset_-4px_0_0_0_#0d9488]'
+          : isSelected
+            ? 'bg-teal-50/60'
+            : 'bg-white hover:bg-gray-50/90'
       }`}
     >
       {/* Bulk Checkbox */}
@@ -243,7 +287,7 @@ const SortableWorkerRow: React.FC<SortableRowProps> = ({
                 >
                   {item.Name || 'غير متوفر'}
                 </span>
-                {renderGenderIcon(isMaleMode)}
+                {renderGenderIndicator(item.gender)}
               </div>
               <div className="mt-1 flex items-center gap-2 text-xs text-gray-600 whitespace-nowrap">
                 <span>{item.office?.Country || 'غير متوفر'}</span>
@@ -328,36 +372,84 @@ const SortableWorkerRow: React.FC<SortableRowProps> = ({
         </td>
       )}
 
-      {/* Display Order (Drag + Input) */}
+      {/* Display Order — Unified Tier-1 Rank (#1..#A) for Available & Approved ONLY */}
       {visibleColumns.includes('displayOrder') && (
         <td className="px-3 py-3.5 text-center whitespace-nowrap">
-          <div className="inline-flex items-center gap-1.5">
-            <button
-              type="button"
-              {...attributes}
-              {...listeners}
-              className="p-1 text-gray-400 hover:text-gray-700 cursor-grab active:cursor-grabbing"
-              title="اسحب لإعادة الترتيب"
-            >
-              <GripVertical className="w-4 h-4" />
-            </button>
-            <input
-              type="number"
-              min="0"
-              defaultValue={item.displayOrder || 0}
-              key={`${item.id}-${item.displayOrder}`}
-              onBlur={(e) => {
-                const val = e.target.value;
-                if (val !== String(item.displayOrder || 0)) {
-                  onDisplayOrderChange(item.id, val);
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.currentTarget.blur();
-              }}
-              className="w-16 h-8 px-2 text-center text-xs font-semibold tabular-nums border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/30 focus:border-[#1A4D4F]"
-            />
-          </div>
+          {isTier1 && rank != null ? (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                {...attributes}
+                {...listeners}
+                className="p-1 text-gray-400 hover:text-[#1A4D4F] cursor-grab active:cursor-grabbing"
+                title="اسحب لتغيير الترتيب"
+              >
+                <GripVertical className="w-4 h-4" />
+              </button>
+
+              <input
+                type="text"
+                inputMode="numeric"
+                dir="ltr"
+                defaultValue={String(rank)}
+                key={`${item.id}-rank-${rank}`}
+                onChange={(e) => {
+                  e.target.value = e.target.value.replace(/[^0-9]/g, '');
+                }}
+                onBlur={(e) => {
+                  const parsed = parseInt(e.target.value, 10);
+                  if (!isNaN(parsed) && parsed >= 1 && parsed !== rank) {
+                    onMoveToRank(item.id, parsed);
+                  } else {
+                    e.target.value = String(rank);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                }}
+                title={`اكتب رقم الترتيب المطلوب (1 إلى ${tier1Count}) واضغط Enter`}
+                className={`w-12 h-8 px-1.5 text-center text-xs font-bold tabular-nums rounded-md transition-all duration-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/30 focus:border-[#1A4D4F] ${
+                  isRecentlyMoved
+                    ? 'bg-teal-100/80 border border-[#1A4D4F] text-[#1A4D4F] ring-2 ring-[#1A4D4F]/25'
+                    : 'bg-gray-50 border border-gray-300'
+                }`}
+              />
+
+              <div className="inline-flex items-center gap-0.5">
+                <button
+                  type="button"
+                  disabled={rank <= 1}
+                  onClick={() => onMoveToRank(item.id, 1)}
+                  className="p-1 rounded border border-gray-200 text-gray-500 hover:text-[#1A4D4F] hover:bg-teal-50 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                  title="نقل إلى الأول (#1)"
+                >
+                  <ChevronsUp className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={rank <= 1}
+                  onClick={() => onMoveToRank(item.id, rank - 1)}
+                  className="p-1 rounded border border-gray-200 text-gray-500 hover:text-[#1A4D4F] hover:bg-teal-50 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                  title="رفع درجة للأعلى"
+                >
+                  <ArrowUp className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={rank >= tier1Count}
+                  onClick={() => onMoveToRank(item.id, rank + 1)}
+                  className="p-1 rounded border border-gray-200 text-gray-500 hover:text-[#1A4D4F] hover:bg-teal-50 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                  title="إنزال درجة للأسفل"
+                >
+                  <ArrowDown className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          ) : !item.isReserved && !item.isApproved ? (
+            <span className="text-[11px] text-gray-400 font-medium">يُرتّب بعد الاعتماد</span>
+          ) : (
+            <span className="text-xs text-gray-300">—</span>
+          )}
         </td>
       )}
 
@@ -397,6 +489,7 @@ export default function WorkersDirectoryPage({
   initialCounts,
 }: WorkersDirectoryProps) {
   const router = useRouter();
+  const { toggleCollapse } = useSidebar();
   const isMaleMode = genderMode === 'male';
   const pageTitle = isMaleMode ? 'العمالة الرجالية' : 'العمالة النسائية';
 
@@ -423,11 +516,96 @@ export default function WorkersDirectoryPage({
 
   const [data, setData] = useState<WorkerRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const [recentlyMovedId, setRecentlyMovedId] = useState<number | null>(null);
+  const tbodyRef = useRef<HTMLTableSectionElement | null>(null);
+  const prevRowTopsRef = useRef<Map<number, number> | null>(null);
+  const movedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const captureRowPositions = useCallback(() => {
+    if (!tbodyRef.current) return;
+    const map = new Map<number, number>();
+    tbodyRef.current.querySelectorAll('tr[data-worker-id]').forEach((el) => {
+      const wid = Number(el.getAttribute('data-worker-id'));
+      if (!isNaN(wid)) {
+        map.set(wid, el.getBoundingClientRect().top);
+      }
+    });
+    prevRowTopsRef.current = map;
+  }, []);
+
+  const flashMovedWorker = useCallback((id: number) => {
+    setRecentlyMovedId(id);
+    if (movedTimerRef.current) clearTimeout(movedTimerRef.current);
+    movedTimerRef.current = setTimeout(() => {
+      setRecentlyMovedId(null);
+    }, 1800);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (movedTimerRef.current) clearTimeout(movedTimerRef.current);
+    };
+  }, []);
+
+  // FLIP animation: تحريك الصفوف بنعومة عند تبديل الترتيب
+  useIsomorphicLayoutEffect(() => {
+    const prevMap = prevRowTopsRef.current;
+    if (!prevMap || !tbodyRef.current) return;
+    prevRowTopsRef.current = null;
+
+    const animatedRows: HTMLTableRowElement[] = [];
+    tbodyRef.current.querySelectorAll('tr[data-worker-id]').forEach((node) => {
+      const tr = node as HTMLTableRowElement;
+      const wid = Number(tr.getAttribute('data-worker-id'));
+      const oldTop = prevMap.get(wid);
+      if (oldTop === undefined) return;
+      const newTop = tr.getBoundingClientRect().top;
+      const deltaY = oldTop - newTop;
+      if (Math.abs(deltaY) > 1) {
+        tr.style.transition = 'none';
+        tr.style.transform = `translate3d(0, ${deltaY}px, 0)`;
+        tr.style.willChange = 'transform';
+        animatedRows.push(tr);
+      }
+    });
+
+    if (animatedRows.length === 0) return;
+
+    // Force single layout reflow before transitioning back to natural position
+    tbodyRef.current.getBoundingClientRect();
+
+    const rafId = requestAnimationFrame(() => {
+      animatedRows.forEach((tr) => {
+        tr.style.transition = 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1)';
+        tr.style.transform = 'translate3d(0, 0, 0)';
+      });
+    });
+
+    const cleanupTimer = setTimeout(() => {
+      animatedRows.forEach((tr) => {
+        tr.style.transition = '';
+        tr.style.transform = '';
+        tr.style.willChange = '';
+      });
+    }, 360);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      clearTimeout(cleanupTimer);
+    };
+  }, [data]);
 
   // Bulk selection state
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkProcessing, setBulkProcessing] = useState(false);
   const [confirmDeleteIds, setConfirmDeleteIds] = useState<number[] | null>(null);
+
+  // Bulk Field Edit modal state
+  const [showBulkEditModal, setShowBulkEditModal] = useState(false);
+  const [bulkEditField, setBulkEditField] = useState<'gender' | 'professionId' | 'contractType' | 'officeName' | 'isApproved'>('gender');
+  const [bulkEditValue, setBulkEditValue] = useState<string>(genderMode);
+  const [professionsList, setProfessionsList] = useState<Array<{ id: number; name: string }>>([]);
+  const [officesList, setOfficesList] = useState<Array<{ id: number; office: string; Country?: string }>>([]);
 
   // Column visibility
   const [visibleColumns, setVisibleColumns] = useState<ColKey[]>([
@@ -464,6 +642,28 @@ export default function WorkersDirectoryPage({
       }
     } catch {}
   }, []);
+
+  // Load professions & offices lazily when Bulk Edit modal opens
+  useEffect(() => {
+    if (!showBulkEditModal) return;
+    if (professionsList.length === 0) {
+      fetch('/api/professions')
+        .then((r) => (r.ok ? r.json() : []))
+        .then((list) => {
+          if (Array.isArray(list)) setProfessionsList(list);
+        })
+        .catch(() => {});
+    }
+    if (officesList.length === 0) {
+      fetch('/api/offices')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          const arr = Array.isArray(data) ? data : Array.isArray(data?.offices) ? data.offices : [];
+          setOfficesList(arr);
+        })
+        .catch(() => {});
+    }
+  }, [showBulkEditModal, professionsList.length, officesList.length]);
 
   // Load saved pageSize from localStorage
   useEffect(() => {
@@ -502,8 +702,8 @@ export default function WorkersDirectoryPage({
   }, [columnsMenuOpen, statusMenuOpen]);
 
   const fetchData = useCallback(
-    async (page = 1, limitOverride?: string) => {
-      setLoading(true);
+    async (page = 1, limitOverride?: string, silent = false) => {
+      if (!silent) setLoading(true);
       try {
         const effectiveLimit = limitOverride ?? pageSize;
         const params = new URLSearchParams({
@@ -517,9 +717,17 @@ export default function WorkersDirectoryPage({
         if (searchTerm.trim()) params.set('Name', searchTerm.trim());
         if (countryFilter) params.set('Country', countryFilter);
         if (officeFilter.trim()) params.set('office', officeFilter.trim());
-        if (statusTab === 'available') params.set('isReservedFilter', 'available');
-        if (statusTab === 'reserved') params.set('isReservedFilter', 'reserved');
-        if (statusTab === 'not_approved') params.set('isApprovedFilter', 'not_approved');
+        if (statusTab === 'available') {
+          params.set('isReservedFilter', 'available');
+          params.set('isApprovedFilter', 'approved');
+        }
+        if (statusTab === 'not_approved') {
+          params.set('isReservedFilter', 'available');
+          params.set('isApprovedFilter', 'not_approved');
+        }
+        if (statusTab === 'reserved') {
+          params.set('isReservedFilter', 'reserved');
+        }
 
         const res = await fetch(`/api/homemaidprisma?${params.toString()}`, { cache: 'no-store' });
         if (!res.ok) throw new Error('فشل في جلب البيانات');
@@ -531,12 +739,12 @@ export default function WorkersDirectoryPage({
         setRentalCount(json.rental ?? 0);
         if (json.statusCounts) setStatusCounts(json.statusCounts);
         setCurrentPage(effectiveLimit === 'all' ? 1 : page);
-        setSelectedIds([]);
+        if (!silent) setSelectedIds([]);
       } catch (err) {
         console.error(err);
         showToast('تعذر تحميل قائمة العمالة', 'error');
       } finally {
-        setLoading(false);
+        if (!silent) setLoading(false);
       }
     },
     [pageSize, contractType, genderMode, searchTerm, countryFilter, officeFilter, statusTab, showToast]
@@ -584,20 +792,62 @@ export default function WorkersDirectoryPage({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
-  const handleDisplayOrderChange = async (id: number, newVal: string) => {
-    const num = parseInt(newVal, 10);
-    if (isNaN(num) || num < 0) return;
+  const handleMoveToRank = async (id: number, targetRank: number) => {
+    const prevData = data;
+    captureRowPositions();
+    flashMovedWorker(id);
+
+    // تحديث فوري (Optimistic) بدون إعادة تحميل الجدول إذا كان الهدف ضمن الصفحة الحالية
+    const tier1Indices: number[] = [];
+    data.forEach((row, idx) => {
+      if (row.displayRank != null && !row.isReserved && row.isApproved) {
+        tier1Indices.push(idx);
+      }
+    });
+    const currentIdxInTier1 = tier1Indices.findIndex((i) => data[i].id === id);
+    if (currentIdxInTier1 >= 0 && tier1Indices.length > 0) {
+      const firstRankOnPage = data[tier1Indices[0]].displayRank ?? 1;
+      const lastRankOnPage = data[tier1Indices[tier1Indices.length - 1]].displayRank ?? firstRankOnPage;
+      if (targetRank >= firstRankOnPage && targetRank <= lastRankOnPage) {
+        const targetIdxInTier1 = targetRank - firstRankOnPage;
+        const tier1Rows = tier1Indices.map((i) => data[i]);
+        const movedTier1 = arrayMove(tier1Rows, currentIdxInTier1, targetIdxInTier1).map((row, offset) => ({
+          ...row,
+          displayRank: firstRankOnPage + offset,
+        }));
+        const nextData = [...data];
+        tier1Indices.forEach((origIdx, k) => {
+          nextData[origIdx] = movedTier1[k];
+        });
+        setData(nextData);
+        requestAnimationFrame(() => {
+          tbodyRef.current
+            ?.querySelector(`tr[data-worker-id="${id}"]`)
+            ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+      }
+    }
+
     try {
-      const res = await fetch('/api/update-display-order', {
+      const res = await fetch('/api/homemaid/reorder', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ homemaidId: id, displayOrder: num }),
+        body: JSON.stringify({
+          mode: 'move_to_rank',
+          id,
+          targetRank,
+          genderMode,
+          contractType,
+        }),
       });
-      if (!res.ok) throw new Error();
-      setData((prev) => prev.map((r) => (r.id === id ? { ...r, displayOrder: num } : r)));
-      showToast('تم تحديث ترتيب العرض');
-    } catch {
-      showToast('فشل تحديث ترتيب العرض', 'error');
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || 'فشل تحديث الترتيب');
+      showToast(json.message || 'تم تحديث الترتيب بنجاح');
+      // مزامنة صامتة بالخلفية بدون إظهار شاشة تحميل
+      fetchData(currentPage, undefined, true);
+    } catch (err: any) {
+      setData(prevData);
+      showToast(err?.message || 'فشل تحديث الترتيب', 'error');
     }
   };
 
@@ -608,12 +858,47 @@ export default function WorkersDirectoryPage({
     const newIndex = data.findIndex((i) => i.id === over.id);
     if (oldIndex < 0 || newIndex < 0) return;
 
-    const reordered = arrayMove(data, oldIndex, newIndex);
+    // السماح بالسحب فقط ضمن فئة المتوفرة للحجز
+    const activeRow = data[oldIndex];
+    const overRow = data[newIndex];
+    if (activeRow.displayRank == null || overRow.displayRank == null) return;
+
+    const prevData = data;
+    flashMovedWorker(Number(active.id));
+    const reorderedRaw = arrayMove(data, oldIndex, newIndex);
+    // تحديث أرقام displayRank فورياً للمتوفرات للحجز بدون إعادة تحميل
+    const firstRankOnPage = Math.min(
+      ...data.filter((r) => r.displayRank != null).map((r) => r.displayRank as number)
+    );
+    let offset = 0;
+    const reordered = reorderedRaw.map((row) => {
+      if (row.displayRank != null && !row.isReserved && row.isApproved) {
+        const nextRank = firstRankOnPage + offset;
+        offset += 1;
+        return { ...row, displayRank: nextRank };
+      }
+      return row;
+    });
     setData(reordered);
 
-    const moved = reordered[newIndex];
-    const targetOrder = data[newIndex]?.displayOrder ?? reordered.length - newIndex;
-    await handleDisplayOrderChange(moved.id, String(targetOrder));
+    try {
+      const res = await fetch('/api/homemaid/reorder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'drag_reorder',
+          orderedIds: reordered.filter((r) => r.displayRank != null).map((r) => r.id),
+          genderMode,
+          contractType,
+        }),
+      });
+      if (!res.ok) throw new Error();
+      showToast('تم حفظ الترتيب الجديد بنجاح');
+      fetchData(currentPage, undefined, true);
+    } catch {
+      setData(prevData);
+      showToast('فشل حفظ الترتيب الجديد', 'error');
+    }
   };
 
   // Bulk selection handlers
@@ -629,7 +914,11 @@ export default function WorkersDirectoryPage({
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const runBulkAction = async (action: 'approve' | 'unapprove' | 'delete', ids: number[]) => {
+  const runBulkAction = async (
+    action: 'approve' | 'unapprove' | 'delete' | 'bulk_update',
+    ids: number[],
+    extra?: { field: string; value: any }
+  ) => {
     if (ids.length === 0) return;
     setBulkProcessing(true);
     try {
@@ -640,14 +929,15 @@ export default function WorkersDirectoryPage({
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ action, ids }),
+        body: JSON.stringify({ action, ids, ...(extra || {}) }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || 'فشل تنفيذ الإجراء');
       showToast(json.message || 'تم تنفيذ الإجراء بنجاح');
       setConfirmDeleteIds(null);
+      setShowBulkEditModal(false);
       setSelectedIds([]);
-      fetchData(currentPage);
+      fetchData(currentPage, undefined, true);
     } catch (err: any) {
       showToast(err?.message || 'حدث خطأ أثناء تنفيذ الإجراء', 'error');
     } finally {
@@ -721,9 +1011,17 @@ export default function WorkersDirectoryPage({
       if (searchTerm.trim()) params.set('Name', searchTerm.trim());
       if (countryFilter) params.set('Country', countryFilter);
       if (officeFilter.trim()) params.set('office', officeFilter.trim());
-      if (statusTab === 'available') params.set('isReservedFilter', 'available');
-      if (statusTab === 'reserved') params.set('isReservedFilter', 'reserved');
-      if (statusTab === 'not_approved') params.set('isApprovedFilter', 'not_approved');
+      if (statusTab === 'available') {
+        params.set('isReservedFilter', 'available');
+        params.set('isApprovedFilter', 'approved');
+      }
+      if (statusTab === 'not_approved') {
+        params.set('isReservedFilter', 'available');
+        params.set('isApprovedFilter', 'not_approved');
+      }
+      if (statusTab === 'reserved') {
+        params.set('isReservedFilter', 'reserved');
+      }
 
       const res = await fetch(`/api/homemaidprisma?${params.toString()}`);
       const json = await res.json();
@@ -749,9 +1047,17 @@ export default function WorkersDirectoryPage({
       if (searchTerm.trim()) params.set('Name', searchTerm.trim());
       if (countryFilter) params.set('Country', countryFilter);
       if (officeFilter.trim()) params.set('office', officeFilter.trim());
-      if (statusTab === 'available') params.set('isReservedFilter', 'available');
-      if (statusTab === 'reserved') params.set('isReservedFilter', 'reserved');
-      if (statusTab === 'not_approved') params.set('isApprovedFilter', 'not_approved');
+      if (statusTab === 'available') {
+        params.set('isReservedFilter', 'available');
+        params.set('isApprovedFilter', 'approved');
+      }
+      if (statusTab === 'not_approved') {
+        params.set('isReservedFilter', 'available');
+        params.set('isApprovedFilter', 'not_approved');
+      }
+      if (statusTab === 'reserved') {
+        params.set('isReservedFilter', 'reserved');
+      }
 
       const res = await fetch(`/api/homemaidprisma?${params.toString()}`);
       const json = await res.json();
@@ -841,10 +1147,11 @@ export default function WorkersDirectoryPage({
   return (
     <Layout>
       <div className="w-full min-h-screen bg-[#F5F7F9] px-4 sm:px-6 py-5 font-tajawal" dir="rtl">
-        {/* Floating Toast */}
+        {/* Floating Toast (right side, next to sidebar & below navbar) */}
         {toast && (
           <div
-            className={`fixed top-20 left-6 z-[1100] px-4 py-3 rounded-xl shadow-lg border text-sm font-bold flex items-center gap-2 ${
+            style={{ top: '5rem', right: toggleCollapse ? '5.5rem' : '17rem' }}
+            className={`fixed z-[1100] px-4 py-3 rounded-xl shadow-lg border text-sm font-bold flex items-center gap-2 transition-all duration-300 ${
               toast.type === 'success'
                 ? 'bg-[#1A4D4F] text-white border-[#164044]'
                 : 'bg-red-600 text-white border-red-700'
@@ -924,15 +1231,6 @@ export default function WorkersDirectoryPage({
                   </span>
                 </button>
               </div>
-
-              <button
-                type="button"
-                onClick={() => router.push(addButtonHref)}
-                className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl bg-[#1A4D4F] text-white text-sm font-bold hover:bg-[#164044] transition-colors shadow-xs cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{addButtonLabel}</span>
-              </button>
             </div>
           </div>
 
@@ -941,9 +1239,9 @@ export default function WorkersDirectoryPage({
             <div className="flex flex-wrap items-center gap-2">
               {[
                 { id: 'all' as const, label: 'الكل', count: statusCounts.all },
-                { id: 'available' as const, label: isMaleMode ? 'متاح للحجز' : 'متاحة للحجز', count: statusCounts.available },
-                { id: 'reserved' as const, label: isMaleMode ? 'محجوز' : 'محجوزة', count: statusCounts.reserved },
+                { id: 'available' as const, label: isMaleMode ? 'متوفر للحجز' : 'متوفرة للحجز', count: statusCounts.available },
                 { id: 'not_approved' as const, label: 'بانتظار الاعتماد', count: statusCounts.notApproved },
+                { id: 'reserved' as const, label: isMaleMode ? 'المحجوزون' : 'المحجوزات', count: statusCounts.reserved },
               ].map((t) => {
                 const active = statusTab === t.id;
                 return (
@@ -1049,27 +1347,8 @@ export default function WorkersDirectoryPage({
               )}
             </div>
 
-            {/* Right-side View, Columns & Page Size Controls */}
+            {/* Right-side Columns, View & Add Controls */}
             <div className="flex flex-wrap items-center gap-2.5">
-              {/* Page Size Selector (RTL-compliant, persisted in localStorage) */}
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold text-gray-600 whitespace-nowrap">عدد الأسطر:</span>
-                <div className="relative">
-                  <select
-                    value={pageSize}
-                    onChange={(e) => handlePageSizeChange(e.target.value)}
-                    className="appearance-none h-9 bg-white border border-gray-300 rounded-lg pr-3 pl-9 text-sm font-bold text-gray-700 hover:border-[#1A4D4F] focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/20 focus:border-[#1A4D4F] cursor-pointer"
-                  >
-                    <option value="10">10</option>
-                    <option value="25">25</option>
-                    <option value="50">50</option>
-                    <option value="100">100</option>
-                    <option value="all">الكل</option>
-                  </select>
-                  <ChevronDown className="w-4 h-4 pointer-events-none text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                </div>
-              </div>
-
               {/* Columns Visibility */}
               <div className="relative" ref={columnsMenuRef}>
                 <button
@@ -1129,6 +1408,15 @@ export default function WorkersDirectoryPage({
                   <LayoutGrid className="w-4 h-4" />
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => router.push(addButtonHref)}
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#1A4D4F] text-white text-xs font-bold hover:bg-[#164044] transition-colors shadow-xs cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{addButtonLabel}</span>
+              </button>
             </div>
           </div>
 
@@ -1146,6 +1434,19 @@ export default function WorkersDirectoryPage({
                 </button>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={bulkProcessing}
+                  onClick={() => {
+                    setBulkEditField('gender');
+                    setBulkEditValue(genderMode);
+                    setShowBulkEditModal(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-sky-700 text-white text-xs font-bold hover:bg-sky-800 disabled:opacity-50 cursor-pointer"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>تعديل حقل موحد</span>
+                </button>
                 <button
                   type="button"
                   disabled={bulkProcessing}
@@ -1234,45 +1535,7 @@ export default function WorkersDirectoryPage({
                       )}
                       {visibleColumns.includes('status') && (
                         <th className="px-3 py-3.5 text-right font-semibold whitespace-nowrap">
-                          <div className="inline-flex items-center gap-2 relative" ref={statusMenuRef}>
-                            <span>الحالة والاعتماد</span>
-                            <button
-                              type="button"
-                              onClick={() => setStatusMenuOpen((p) => !p)}
-                              className={`p-1 rounded-md border transition-colors cursor-pointer ${
-                                statusTab !== 'all'
-                                  ? 'bg-amber-400 text-slate-950 border-amber-300'
-                                  : 'bg-teal-800/90 text-teal-100 border-teal-700 hover:bg-teal-700'
-                              }`}
-                              title="تصفية الحالة"
-                            >
-                              <Filter className="w-3.5 h-3.5" />
-                            </button>
-                            {statusMenuOpen && (
-                              <div className="absolute right-0 top-full mt-2 w-44 rounded-xl border border-gray-200 bg-white py-1.5 shadow-2xl text-right z-30">
-                                {[
-                                  { id: 'all' as const, label: 'الكل' },
-                                  { id: 'available' as const, label: isMaleMode ? 'متاح للحجز' : 'متاحة للحجز' },
-                                  { id: 'reserved' as const, label: isMaleMode ? 'محجوز' : 'محجوزة' },
-                                  { id: 'not_approved' as const, label: 'بانتظار الاعتماد' },
-                                ].map((opt) => (
-                                  <button
-                                    key={opt.id}
-                                    type="button"
-                                    onClick={() => {
-                                      setStatusTab(opt.id);
-                                      setStatusMenuOpen(false);
-                                    }}
-                                    className={`w-full text-right px-3 py-2 text-xs font-bold hover:bg-teal-50 cursor-pointer ${
-                                      statusTab === opt.id ? 'text-[#1A4D4F] bg-teal-50/70' : 'text-gray-700'
-                                    }`}
-                                  >
-                                    {opt.label}
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </div>
+                          الحالة والاعتماد
                         </th>
                       )}
                       {visibleColumns.includes('displayOrder') && (
@@ -1283,19 +1546,22 @@ export default function WorkersDirectoryPage({
                       )}
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody ref={tbodyRef}>
                     <SortableContext items={data.map((i) => i.id)} strategy={verticalListSortingStrategy}>
                       {data.map((item) => (
                         <SortableWorkerRow
                           key={item.id}
                           item={item}
+                          rank={item.displayRank ?? null}
+                          tier1Count={statusCounts.available}
                           isMaleMode={isMaleMode}
                           isSelected={selectedIds.includes(item.id)}
+                          isRecentlyMoved={recentlyMovedId === item.id}
                           onToggleSelect={toggleSelectOne}
                           visibleColumns={visibleColumns}
                           hasDeletePermission={hasDeletePermission}
                           onNavigateProfile={(id) => router.push(`/admin/homemaidinfo?id=${id}`)}
-                          onDisplayOrderChange={handleDisplayOrderChange}
+                          onMoveToRank={handleMoveToRank}
                           onDeleteSingle={(id) => setConfirmDeleteIds([id])}
                         />
                       ))}
@@ -1341,7 +1607,7 @@ export default function WorkersDirectoryPage({
                           >
                             {item.Name}
                           </span>
-                          {renderGenderIcon(isMaleMode)}
+                          {renderGenderIndicator(item.gender)}
                         </div>
                         <p className="text-xs text-gray-500 mt-0.5 truncate">
                           {item.office?.Country || '—'} • {calculateAge(item.dateofbirth)}
@@ -1372,16 +1638,37 @@ export default function WorkersDirectoryPage({
             </div>
           )}
 
-          {/* Pagination & Range Summary */}
+          {/* Pagination, Page Size & Range Summary */}
           {totalCount > 0 && (
             <div className="px-5 py-4 border-t border-gray-200 flex flex-wrap items-center justify-between gap-4 bg-gray-50/50">
-              <div className="text-xs sm:text-sm text-gray-600 font-medium tabular-nums">
-                {pageSize === 'all'
-                  ? `عرض الكل (${totalCount} سجل)`
-                  : `عرض ${(currentPage - 1) * pageSizeNum + 1} إلى ${Math.min(
-                      currentPage * pageSizeNum,
-                      totalCount
-                    )} من أصل ${totalCount} سجل`}
+              <div className="flex flex-wrap items-center gap-4">
+                <div className="text-xs sm:text-sm text-gray-600 font-medium tabular-nums">
+                  {pageSize === 'all'
+                    ? `عرض الكل (${totalCount} سجل)`
+                    : `عرض ${(currentPage - 1) * pageSizeNum + 1} إلى ${Math.min(
+                        currentPage * pageSizeNum,
+                        totalCount
+                      )} من أصل ${totalCount} سجل`}
+                </div>
+
+                {/* Page Size Selector (RTL-compliant, persisted in localStorage) */}
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold text-gray-600 whitespace-nowrap">عدد الأسطر:</span>
+                  <div className="relative">
+                    <select
+                      value={pageSize}
+                      onChange={(e) => handlePageSizeChange(e.target.value)}
+                      className="appearance-none h-8 bg-white border border-gray-300 rounded-lg pr-3 pl-8 text-xs font-bold text-gray-700 hover:border-[#1A4D4F] focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/20 focus:border-[#1A4D4F] cursor-pointer"
+                    >
+                      <option value="10">10</option>
+                      <option value="25">25</option>
+                      <option value="50">50</option>
+                      <option value="100">100</option>
+                      <option value="all">الكل</option>
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 pointer-events-none text-gray-400 absolute left-2 top-1/2 -translate-y-1/2" />
+                  </div>
+                </div>
               </div>
 
               {totalPages > 1 && (
@@ -1429,6 +1716,206 @@ export default function WorkersDirectoryPage({
             </div>
           )}
         </div>
+
+        {/* Bulk Unified Field Edit Modal */}
+        {showBulkEditModal && (
+          <div className="fixed inset-0 bg-black/50 z-[1200] flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 text-right" dir="rtl">
+              <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
+                <div className="flex items-center gap-2">
+                  <Edit3 className="w-5 h-5 text-[#1A4D4F]" />
+                  <h3 className="text-base font-bold text-gray-900">تعديل حقل موحد</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBulkEditModal(false)}
+                  className="p-1 text-gray-400 hover:text-gray-700 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="space-y-4">
+                <div className="p-3 rounded-xl bg-teal-50/70 border border-teal-200 text-xs font-semibold text-[#1A4D4F]">
+                  سيتم تطبيق التعديل على <strong>{selectedIds.length}</strong> سجل محدد دفعة واحدة.
+                </div>
+
+                {/* Field Selector (RTL-compliant) */}
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1.5">اختر الحقل المراد تعديله</label>
+                  <div className="relative">
+                    <select
+                      value={bulkEditField}
+                      onChange={(e) => {
+                        const nextField = e.target.value as typeof bulkEditField;
+                        setBulkEditField(nextField);
+                        if (nextField === 'gender') setBulkEditValue(genderMode);
+                        else if (nextField === 'contractType') setBulkEditValue(contractType);
+                        else if (nextField === 'isApproved') setBulkEditValue('true');
+                        else setBulkEditValue('');
+                      }}
+                      className="w-full appearance-none h-11 bg-white border border-gray-300 rounded-lg pr-3 pl-9 text-sm font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/20 focus:border-[#1A4D4F] cursor-pointer"
+                    >
+                      <option value="gender">الجنس (ذكر / أنثى)</option>
+                      <option value="professionId">المهنة</option>
+                      <option value="officeName">المكتب الخارجي</option>
+                      <option value="contractType">نوع العقد (استقدام / تأجير)</option>
+                      <option value="isApproved">حالة الاعتماد</option>
+                    </select>
+                    <ChevronDown className="w-4 h-4 pointer-events-none text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  </div>
+                </div>
+
+                {/* Dynamic Value Input */}
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1.5">القيمة الجديدة</label>
+
+                  {bulkEditField === 'gender' && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setBulkEditValue('female')}
+                        className={`h-11 rounded-lg border-2 flex items-center justify-center gap-2 text-sm font-bold transition-all cursor-pointer ${
+                          bulkEditValue === 'female'
+                            ? 'border-rose-500 bg-rose-50 text-rose-800'
+                            : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                        }`}
+                      >
+                        {renderGenderIcon(false)}
+                        <span>أنثى</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBulkEditValue('male')}
+                        className={`h-11 rounded-lg border-2 flex items-center justify-center gap-2 text-sm font-bold transition-all cursor-pointer ${
+                          bulkEditValue === 'male'
+                            ? 'border-blue-500 bg-blue-50 text-blue-800'
+                            : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                        }`}
+                      >
+                        {renderGenderIcon(true)}
+                        <span>ذكر</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {bulkEditField === 'professionId' && (
+                    <div className="relative">
+                      <select
+                        value={bulkEditValue}
+                        onChange={(e) => setBulkEditValue(e.target.value)}
+                        className="w-full appearance-none h-11 bg-white border border-gray-300 rounded-lg pr-3 pl-9 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/20 focus:border-[#1A4D4F] cursor-pointer"
+                      >
+                        <option value="">اختر المهنة...</option>
+                        {professionsList.map((p) => (
+                          <option key={p.id} value={String(p.id)}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-4 h-4 pointer-events-none text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    </div>
+                  )}
+
+                  {bulkEditField === 'officeName' && (
+                    <div className="relative">
+                      <select
+                        value={bulkEditValue}
+                        onChange={(e) => setBulkEditValue(e.target.value)}
+                        className="w-full appearance-none h-11 bg-white border border-gray-300 rounded-lg pr-3 pl-9 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/20 focus:border-[#1A4D4F] cursor-pointer"
+                      >
+                        <option value="">اختر المكتب الخارجي...</option>
+                        {officesList.map((o) => (
+                          <option key={o.id} value={o.office}>
+                            {o.office} {o.Country ? `(${o.Country})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-4 h-4 pointer-events-none text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    </div>
+                  )}
+
+                  {bulkEditField === 'contractType' && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setBulkEditValue('recruitment')}
+                        className={`h-11 rounded-lg border-2 text-sm font-bold transition-all cursor-pointer ${
+                          bulkEditValue === 'recruitment'
+                            ? 'border-[#1A4D4F] bg-[#1A4D4F]/10 text-[#1A4D4F]'
+                            : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                        }`}
+                      >
+                        استقدام
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBulkEditValue('rental')}
+                        className={`h-11 rounded-lg border-2 text-sm font-bold transition-all cursor-pointer ${
+                          bulkEditValue === 'rental'
+                            ? 'border-[#1A4D4F] bg-[#1A4D4F]/10 text-[#1A4D4F]'
+                            : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                        }`}
+                      >
+                        تأجير
+                      </button>
+                    </div>
+                  )}
+
+                  {bulkEditField === 'isApproved' && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setBulkEditValue('true')}
+                        className={`h-11 rounded-lg border-2 text-sm font-bold transition-all cursor-pointer ${
+                          bulkEditValue === 'true'
+                            ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                            : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                        }`}
+                      >
+                        تم الاعتماد
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBulkEditValue('false')}
+                        className={`h-11 rounded-lg border-2 text-sm font-bold transition-all cursor-pointer ${
+                          bulkEditValue === 'false'
+                            ? 'border-red-500 bg-red-50 text-red-700'
+                            : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                        }`}
+                      >
+                        بانتظار الاعتماد
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 mt-6 pt-4 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkEditModal(false)}
+                  className="px-4 py-2 rounded-lg border border-gray-300 text-sm font-bold text-gray-700 hover:bg-gray-50 cursor-pointer"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkProcessing || !bulkEditValue}
+                  onClick={() =>
+                    runBulkAction('bulk_update', selectedIds, {
+                      field: bulkEditField,
+                      value: bulkEditValue,
+                    })
+                  }
+                  className="px-4 py-2 rounded-lg bg-[#1A4D4F] text-white text-sm font-bold hover:bg-[#164044] disabled:opacity-50 cursor-pointer"
+                >
+                  {bulkProcessing ? 'جاري التحديث...' : 'حفظ وتطبيق على الكل'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Confirm Delete Modal */}
         {confirmDeleteIds && (

@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import prisma from 'lib/prisma';
 import { jwtDecode } from 'jwt-decode';
+import { normalizeWorkerDisplayOrder } from 'lib/workerDisplayOrder';
 
 function getAuthToken(req: NextApiRequest): string | null {
   const authHeader = req.headers.authorization;
@@ -47,12 +48,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(401).json({ message: 'جلسة غير صالحة' });
     }
 
-    const { action, ids } = req.body as {
-      action?: 'approve' | 'unapprove' | 'delete';
+    const { action, ids, field, value } = req.body as {
+      action?: 'approve' | 'unapprove' | 'delete' | 'bulk_update';
       ids?: Array<number | string>;
+      field?: string;
+      value?: any;
     };
 
-    if (!action || !['approve', 'unapprove', 'delete'].includes(action)) {
+    if (!action || !['approve', 'unapprove', 'delete', 'bulk_update'].includes(action)) {
       return res.status(400).json({ message: 'إجراء غير صالح' });
     }
 
@@ -70,6 +73,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         where: { id: { in: cleanIds } },
         data: { isApproved },
       });
+
+      // Keep Tier-1 (available+approved) displayOrder compacted and move newly approved to next free slot
+      try {
+        await Promise.all([
+          normalizeWorkerDisplayOrder('female', 'recruitment', isApproved ? cleanIds : []),
+          normalizeWorkerDisplayOrder('female', 'rental', isApproved ? cleanIds : []),
+          normalizeWorkerDisplayOrder('male', 'recruitment', isApproved ? cleanIds : []),
+          normalizeWorkerDisplayOrder('male', 'rental', isApproved ? cleanIds : []),
+        ]);
+      } catch (normErr) {
+        console.warn('normalizeWorkerDisplayOrder warning:', normErr);
+      }
 
       if (userId) {
         try {
@@ -94,6 +109,98 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         message: isApproved
           ? `تم اعتماد ${updated.count} سجل بنجاح`
           : `تم إلغاء اعتماد ${updated.count} سجل بنجاح`,
+      });
+    }
+
+    if (action === 'bulk_update') {
+      const allowedFields = ['gender', 'professionId', 'contractType', 'officeName', 'isApproved'];
+      if (!field || !allowedFields.includes(field)) {
+        return res.status(400).json({ message: 'الحقل المختار غير مدعوم للتعديل الجماعي' });
+      }
+
+      const updateData: Record<string, any> = {};
+      let humanDesc = '';
+
+      if (field === 'gender') {
+        const g = String(value || '').trim().toLowerCase();
+        if (g !== 'male' && g !== 'female') {
+          return res.status(400).json({ message: 'قيمة الجنس يجب أن تكون ذكر أو أنثى' });
+        }
+        updateData.gender = g;
+        humanDesc = `الجنس إلى "${g === 'male' ? 'ذكر' : 'أنثى'}"`;
+      } else if (field === 'professionId') {
+        const pId = Number(value);
+        if (!Number.isFinite(pId) || pId <= 0) {
+          return res.status(400).json({ message: 'يرجى اختيار مهنة صالحة' });
+        }
+        const prof = await prisma.professions.findUnique({ where: { id: pId }, select: { id: true, name: true } });
+        if (!prof) {
+          return res.status(404).json({ message: 'المهنة غير موجودة' });
+        }
+        updateData.professionId = prof.id;
+        humanDesc = `المهنة إلى "${prof.name}"`;
+      } else if (field === 'contractType') {
+        const ct = String(value || '').trim();
+        if (ct !== 'recruitment' && ct !== 'rental') {
+          return res.status(400).json({ message: 'نوع العقد يجب أن يكون استقدام أو تأجير' });
+        }
+        updateData.contractType = ct;
+        humanDesc = `نوع العقد إلى "${ct === 'recruitment' ? 'استقدام' : 'تأجير'}"`;
+      } else if (field === 'officeName') {
+        const offName = String(value || '').trim();
+        if (!offName) {
+          return res.status(400).json({ message: 'يرجى اختيار المكتب الخارجي' });
+        }
+        const office = await prisma.offices.findFirst({ where: { office: offName }, select: { office: true } });
+        if (!office) {
+          return res.status(404).json({ message: 'المكتب الخارجي غير موجود' });
+        }
+        updateData.officeName = office.office;
+        humanDesc = `المكتب الخارجي إلى "${office.office}"`;
+      } else if (field === 'isApproved') {
+        const approved = value === true || value === 'true' || value === 1 || value === '1';
+        updateData.isApproved = approved;
+        humanDesc = `حالة الاعتماد إلى "${approved ? 'تم الاعتماد' : 'بانتظار الاعتماد'}"`;
+      }
+
+      const updated = await prisma.homemaid.updateMany({
+        where: { id: { in: cleanIds } },
+        data: updateData,
+      });
+
+      if (field === 'isApproved' || field === 'gender' || field === 'contractType') {
+        try {
+          const newlyApproved = field === 'isApproved' && updateData.isApproved === true ? cleanIds : [];
+          await Promise.all([
+            normalizeWorkerDisplayOrder('female', 'recruitment', newlyApproved),
+            normalizeWorkerDisplayOrder('female', 'rental', newlyApproved),
+            normalizeWorkerDisplayOrder('male', 'recruitment', newlyApproved),
+            normalizeWorkerDisplayOrder('male', 'rental', newlyApproved),
+          ]);
+        } catch (normErr) {
+          console.warn('normalizeWorkerDisplayOrder warning (bulk_update):', normErr);
+        }
+      }
+
+      if (userId) {
+        try {
+          await prisma.systemUserLogs.create({
+            data: {
+              userId,
+              actionType: 'update',
+              beneficiary: 'homemaid',
+              pageRoute: '/admin/fulllist',
+              action: `تعديل حقل موحد (${humanDesc}) لعدد ${updated.count} سجل`,
+              details: `المعرفات: ${cleanIds.join(', ')}`,
+            } as any,
+          });
+        } catch {}
+      }
+
+      return res.status(200).json({
+        success: true,
+        affected: updated.count,
+        message: `تم تحديث ${humanDesc} لعدد ${updated.count} سجل بنجاح`,
       });
     }
 

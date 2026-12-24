@@ -3,6 +3,7 @@ import prisma from '../../lib/prisma';
 import { Prisma } from '@prisma/client';
 import { jwtDecode } from 'jwt-decode';
 import { getPageTitleArabic } from '../../lib/pageTitleHelper';
+import { normalizeWorkerDisplayOrder } from '../../lib/workerDisplayOrder';
 
 // Helper function to get user info from cookies
 const getUserFromCookies = (req: NextApiRequest) => {
@@ -270,6 +271,32 @@ console.log(updateData);
           }
         }
       });
+
+      // إعادة ضبط ترتيب العرض الموحّد عند تغيّر الاعتماد أو الجنس أو نوع العقد
+      try {
+        const approvedChanged = 'isApproved' in filteredFields && Boolean(oldWorker.isApproved) !== Boolean(updatedWorker.isApproved);
+        const genderChanged = 'gender' in filteredFields && String(oldWorker.gender || '') !== String(updatedWorker.gender || '');
+        const contractChanged = 'contractType' in filteredFields && String(oldWorker.contractType || '') !== String(updatedWorker.contractType || '');
+
+        if (approvedChanged || genderChanged || contractChanged) {
+          const isMale = (g?: string | null) => ['male', 'm', 'ذكر', 'رجالي'].includes(String(g || '').toLowerCase());
+          const newGenderMode: 'male' | 'female' = isMale(updatedWorker.gender) ? 'male' : 'female';
+          const newContractType: 'recruitment' | 'rental' = updatedWorker.contractType === 'rental' ? 'rental' : 'recruitment';
+          const newlyApprovedIds = !oldWorker.isApproved && updatedWorker.isApproved ? [updatedWorker.id] : [];
+
+          await normalizeWorkerDisplayOrder(newGenderMode, newContractType, newlyApprovedIds);
+
+          if (genderChanged || contractChanged) {
+            const oldGenderMode: 'male' | 'female' = isMale(oldWorker.gender) ? 'male' : 'female';
+            const oldContractType: 'recruitment' | 'rental' = oldWorker.contractType === 'rental' ? 'rental' : 'recruitment';
+            if (oldGenderMode !== newGenderMode || oldContractType !== newContractType) {
+              await normalizeWorkerDisplayOrder(oldGenderMode, oldContractType);
+            }
+          }
+        }
+      } catch (normErr) {
+        console.error('Error normalizing displayOrder after worker update:', normErr);
+      }
 
       // إنشاء log للتعديلات
       try {

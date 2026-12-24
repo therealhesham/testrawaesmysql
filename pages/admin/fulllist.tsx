@@ -59,18 +59,24 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
       } catch {}
     }
 
+    const FEMALE_GENDERS = ['female', 'Female', 'FEMALE', 'f', 'F', 'أنثى', 'انثى', 'نسائي'];
     const femaleWhere: any = {
-      NOT: {
-        OR: [
-          { gender: { in: MALE_GENDERS } },
-          {
-            AND: [
-              { OR: [{ gender: null }, { gender: '' }] },
-              { profession: { gender: { in: MALE_GENDERS } } },
-            ],
-          },
-        ],
-      },
+      OR: [
+        { gender: { in: FEMALE_GENDERS } },
+        {
+          AND: [
+            { OR: [{ gender: null }, { gender: '' }] },
+            {
+              OR: [
+                { professionId: null },
+                { profession: { gender: null } },
+                { profession: { gender: '' } },
+                { profession: { gender: { notIn: MALE_GENDERS } } },
+              ],
+            },
+          ],
+        },
+      ],
     };
 
     const [recruitment, rental, uniqueCountriesData] = await Promise.all([

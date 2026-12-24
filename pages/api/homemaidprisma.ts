@@ -25,7 +25,11 @@ export default async function handler(
   if (isApprovedFilter === 'approved') {
     filters.isApproved = true;
   } else if (isApprovedFilter === 'not_approved') {
-    filters.isApproved = false;
+    const existingAnd = Array.isArray(filters.AND) ? filters.AND : [];
+    filters.AND = [
+      ...existingAnd,
+      { OR: [{ isApproved: false }, { isApproved: null }] },
+    ];
   }
 
   if (OrderId) {
@@ -140,17 +144,22 @@ export default async function handler(
     filters.AND = [
       ...existingAnd,
       {
-        NOT: {
-          OR: [
-            { gender: { in: MALE_PROFESSION_GENDERS } },
-            {
-              AND: [
-                { OR: [{ gender: null }, { gender: '' }] },
-                { profession: { gender: { in: MALE_PROFESSION_GENDERS } } },
-              ],
-            },
-          ],
-        },
+        OR: [
+          { gender: { in: FEMALE_PROFESSION_GENDERS } },
+          {
+            AND: [
+              { OR: [{ gender: null }, { gender: '' }] },
+              {
+                OR: [
+                  { professionId: null },
+                  { profession: { gender: null } },
+                  { profession: { gender: '' } },
+                  { profession: { gender: { notIn: MALE_PROFESSION_GENDERS } } },
+                ],
+              },
+            ],
+          },
+        ],
       },
     ];
   }
@@ -181,7 +190,7 @@ export default async function handler(
   }
 
   // Build orderBy object based on sortBy and sortOrder
-  let orderBy: any = { displayOrder: "desc" }; // Default sorting
+  let orderBy: any = [{ displayOrder: "desc" }, { id: "desc" }]; // Default sorting
   
   if (sortBy && sortOrder) {
     const sortField = sortBy as string;
@@ -194,9 +203,9 @@ export default async function handler(
           [sortField]: sortDirection
         }
       };
+    } else if (sortField === 'displayOrder') {
+      orderBy = [{ displayOrder: sortDirection }, { id: sortDirection }];
     } else if (sortField !== 'isReserved') {
-      // isReserved is a computed field mapped from NewOrder grouping, not a sortable Prisma column.
-      // We skip sorting at the DB level for this column.
       orderBy = { [sortField]: sortDirection };
     }
   }
@@ -206,14 +215,28 @@ export default async function handler(
     const countFilters = { ...filters };
     delete countFilters.contractType;
 
-    // Status tab counts for the active contractType + genderMode (ignoring isReserved/isApproved quick tabs)
+    // Status tab counts for the active contractType + genderMode (mutually exclusive & sum = all):
+    // 1. available (متوفرة للحجز) = NOT reserved AND isApproved = true
+    // 2. notApproved (بانتظار الاعتماد) = NOT reserved AND (isApproved = false OR null)
+    // 3. reserved (المحجوزات) = reserved (regardless of approval)
     const statusBaseFilters: any = { ...filters };
     delete statusBaseFilters.NewOrder;
     delete statusBaseFilters.NOT;
     delete statusBaseFilters.isApproved;
-    if (genderModeVal === 'female') {
-      // keep genderMode filter inside AND
+    if (Array.isArray(statusBaseFilters.AND)) {
+      statusBaseFilters.AND = statusBaseFilters.AND.filter(
+        (clause: any) =>
+          !(
+            Array.isArray(clause?.OR) &&
+            clause.OR.some((x: any) => Object.prototype.hasOwnProperty.call(x, 'isApproved'))
+          )
+      );
+      if (statusBaseFilters.AND.length === 0) delete statusBaseFilters.AND;
     }
+
+    const notReservedCondition = {
+      NewOrder: { some: { bookingstatus: { notIn: ['cancelled', 'rejected'] } } },
+    };
 
     const [
       totalRecords,
@@ -221,7 +244,8 @@ export default async function handler(
       rentalCount,
       allStatusCount,
       reservedStatusCount,
-      notApprovedStatusCount,
+      tier1OrderedIds,
+      notApprovedUnreservedStatusCount,
       homemaids,
     ] = await Promise.all([
       prisma.homemaid.count({ where: filters }),
@@ -231,13 +255,26 @@ export default async function handler(
       prisma.homemaid.count({
         where: {
           ...statusBaseFilters,
-          NewOrder: { some: { bookingstatus: { notIn: ['cancelled', 'rejected'] } } },
+          ...notReservedCondition,
         },
+      }),
+      prisma.homemaid.findMany({
+        where: {
+          ...statusBaseFilters,
+          NOT: notReservedCondition,
+          isApproved: true,
+        },
+        orderBy: [{ displayOrder: 'desc' }, { id: 'desc' }],
+        select: { id: true },
       }),
       prisma.homemaid.count({
         where: {
           ...statusBaseFilters,
-          OR: [{ isApproved: false }, { isApproved: null }],
+          NOT: notReservedCondition,
+          AND: [
+            ...(Array.isArray(statusBaseFilters.AND) ? statusBaseFilters.AND : []),
+            { OR: [{ isApproved: false }, { isApproved: null }] },
+          ],
         },
       }),
       prisma.homemaid.findMany({
@@ -267,7 +304,14 @@ export default async function handler(
     ]);
 
     const totalPages = isAll ? 1 : Math.max(1, Math.ceil(totalRecords / pageSize));
-    const availableStatusCount = Math.max(0, allStatusCount - reservedStatusCount);
+    const availableStatusCount = tier1OrderedIds.length;
+    const notApprovedStatusCount = notApprovedUnreservedStatusCount;
+
+    // Exact global Tier-1 rank (1..A) — identical across "الكل" and "متوفرة للحجز"
+    const tier1RankMap = new Map<number, number>();
+    tier1OrderedIds.forEach((row, idx) => {
+      tier1RankMap.set(row.id, idx + 1);
+    });
 
     // نفس دالة homemaidinfo لاستخراج رابط الصورة من أي صيغة (object, array, string)
     const extractImageUrl = (value: any): string | null => {
@@ -308,6 +352,7 @@ export default async function handler(
         PassportStart: homemaid.PassportStart || "",
         PassportEnd: homemaid.PassportEnd || "",
         displayOrder: homemaid.displayOrder || 0,
+        displayRank: tier1RankMap.get(homemaid.id) ?? null,
         isApproved: homemaid.isApproved || false,
         isReserved,
         Picture: pictureUrl,
