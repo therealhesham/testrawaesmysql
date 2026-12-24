@@ -190,7 +190,11 @@ export default function OfficeFinancialConfig({
     }));
   };
 
-  const updateCategoryFee = (key: WorkerFeeCategoryKey, rawVal: string) => {
+  const updateCategoryFee = (
+    key: WorkerFeeCategoryKey,
+    rawVal: string,
+    field: 'totalFee' | 'muslimFee' | 'nonMuslimFee' = 'totalFee'
+  ) => {
     const cleaned = rawVal.replace(/[^0-9.]/g, '');
     const num = cleaned === '' ? 0 : parseFloat(cleaned);
     setLocalError(null);
@@ -200,10 +204,39 @@ export default function OfficeFinancialConfig({
         ...prev.categories,
         [key]: {
           ...prev.categories[key],
-          totalFee: isNaN(num) ? 0 : num,
+          [field]: isNaN(num) ? 0 : num,
         },
       },
     }));
+  };
+
+  const toggleSplitByReligion = (key: WorkerFeeCategoryKey) => {
+    setLocalError(null);
+    setFeeSettings((prev) => {
+      const current = prev.categories[key];
+      const nextSplit = !current.splitByReligion;
+      const baseFee = Number(current.totalFee) || 0;
+      const nextMuslim =
+        nextSplit && !(Number(current.muslimFee) > 0) && baseFee > 0
+          ? baseFee
+          : Number(current.muslimFee) || 0;
+      const nextNonMuslim =
+        nextSplit && !(Number(current.nonMuslimFee) > 0) && baseFee > 0
+          ? baseFee
+          : Number(current.nonMuslimFee) || 0;
+      return {
+        ...prev,
+        categories: {
+          ...prev.categories,
+          [key]: {
+            ...current,
+            splitByReligion: nextSplit,
+            muslimFee: nextMuslim,
+            nonMuslimFee: nextNonMuslim,
+          },
+        },
+      };
+    });
   };
 
   const roundPct = (n: number) => Math.round(n * 100) / 100;
@@ -719,30 +752,110 @@ export default function OfficeFinancialConfig({
                     </div>
                   </div>
 
-                  {/* Fee Input + Live SAR + Remove */}
-                  <div className="flex items-center gap-2.5 self-end md:self-auto shrink-0">
-                    <div className="flex flex-col items-end gap-1">
-                      <div className="relative w-36">
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          dir="ltr"
-                          value={cat.totalFee === 0 ? '' : String(cat.totalFee)}
-                          onChange={(e) => updateCategoryFee(meta.key, e.target.value)}
-                          placeholder="0.00"
-                          className="w-full bg-white border border-gray-300 rounded-xl pl-8 pr-3 py-2 text-left font-mono text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
-                        />
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 pointer-events-none">
-                          $
-                        </span>
+                  {/* Fee Input(s) + Religion Split Toggle + Live SAR + Remove */}
+                  <div className="flex items-start sm:items-center gap-2.5 self-end md:self-auto shrink-0 flex-wrap justify-end">
+                    <button
+                      type="button"
+                      onClick={() => toggleSplitByReligion(meta.key)}
+                      title="تحديد رسوم مختلفة للمسلم وغير المسلم في هذه الفئة"
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                        cat.splitByReligion
+                          ? 'bg-teal-50 text-teal-800 border-teal-400'
+                          : 'bg-white text-gray-600 border-gray-200 hover:border-teal-300 hover:text-teal-800'
+                      }`}
+                    >
+                      <span
+                        className={`w-3.5 h-3.5 rounded flex items-center justify-center border text-[10px] ${
+                          cat.splitByReligion
+                            ? 'bg-[#1A4D4F] border-[#1A4D4F] text-white'
+                            : 'border-gray-300 bg-white'
+                        }`}
+                      >
+                        {cat.splitByReligion ? '✓' : ''}
+                      </span>
+                      <span>حسب الديانة</span>
+                    </button>
+
+                    {cat.splitByReligion ? (
+                      <div className="flex items-start gap-2">
+                        {/* Muslim Fee */}
+                        <div className="flex flex-col items-end gap-1">
+                          <span className="text-[11px] font-bold text-emerald-700 self-start">
+                            {meta.gender === 'female' ? 'مسلمة' : 'مسلم'}
+                          </span>
+                          <div className="relative w-32">
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              dir="ltr"
+                              value={!cat.muslimFee ? '' : String(cat.muslimFee)}
+                              onChange={(e) => updateCategoryFee(meta.key, e.target.value, 'muslimFee')}
+                              placeholder="0.00"
+                              className="w-full bg-white border border-emerald-300 rounded-xl pl-7 pr-2.5 py-1.5 text-left font-mono text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                            />
+                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 pointer-events-none">
+                              $
+                            </span>
+                          </div>
+                          <div dir="ltr" className="relative w-32 pl-7 pr-2.5 text-left flex items-center text-xs font-bold text-teal-800 font-mono">
+                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-teal-700 pointer-events-none">
+                              <SaudiRiyalIcon className="w-3 h-3" />
+                            </span>
+                            <span>{convertUsdToSar(cat.muslimFee || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}</span>
+                          </div>
+                        </div>
+
+                        {/* Non-Muslim Fee */}
+                        <div className="flex flex-col items-end gap-1">
+                          <span className="text-[11px] font-bold text-slate-600 self-start">
+                            {meta.gender === 'female' ? 'غير مسلمة' : 'غير مسلم'}
+                          </span>
+                          <div className="relative w-32">
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              dir="ltr"
+                              value={!cat.nonMuslimFee ? '' : String(cat.nonMuslimFee)}
+                              onChange={(e) => updateCategoryFee(meta.key, e.target.value, 'nonMuslimFee')}
+                              placeholder="0.00"
+                              className="w-full bg-white border border-gray-300 rounded-xl pl-7 pr-2.5 py-1.5 text-left font-mono text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                            />
+                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 pointer-events-none">
+                              $
+                            </span>
+                          </div>
+                          <div dir="ltr" className="relative w-32 pl-7 pr-2.5 text-left flex items-center text-xs font-bold text-teal-800 font-mono">
+                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-teal-700 pointer-events-none">
+                              <SaudiRiyalIcon className="w-3 h-3" />
+                            </span>
+                            <span>{convertUsdToSar(cat.nonMuslimFee || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}</span>
+                          </div>
+                        </div>
                       </div>
-                      <div dir="ltr" className="relative w-36 pl-8 pr-3 text-left flex items-center text-xs font-bold text-teal-800 font-mono">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-teal-700 pointer-events-none">
-                          <SaudiRiyalIcon className="w-3 h-3" />
-                        </span>
-                        <span>{convertUsdToSar(cat.totalFee).toLocaleString('en-US', { maximumFractionDigits: 2 })}</span>
+                    ) : (
+                      <div className="flex flex-col items-end gap-1">
+                        <div className="relative w-36">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            dir="ltr"
+                            value={cat.totalFee === 0 ? '' : String(cat.totalFee)}
+                            onChange={(e) => updateCategoryFee(meta.key, e.target.value)}
+                            placeholder="0.00"
+                            className="w-full bg-white border border-gray-300 rounded-xl pl-8 pr-3 py-2 text-left font-mono text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                          />
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 pointer-events-none">
+                            $
+                          </span>
+                        </div>
+                        <div dir="ltr" className="relative w-36 pl-8 pr-3 text-left flex items-center text-xs font-bold text-teal-800 font-mono">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-teal-700 pointer-events-none">
+                            <SaudiRiyalIcon className="w-3 h-3" />
+                          </span>
+                          <span>{convertUsdToSar(cat.totalFee).toLocaleString('en-US', { maximumFractionDigits: 2 })}</span>
+                        </div>
                       </div>
-                    </div>
+                    )}
 
                     <button
                       type="button"
@@ -866,20 +979,49 @@ export default function OfficeFinancialConfig({
                         </div>
 
                         <div className="md:col-span-3">
-                          <div className="bg-teal-50/60 border border-teal-100 rounded-xl px-3 py-1.5 flex justify-center">
-                            <div dir="ltr" className="inline-grid grid-cols-[14px_auto] gap-x-1.5 gap-y-0.5 items-center text-left font-mono text-xs leading-tight">
-                              <span className="text-gray-500 font-bold text-center">$</span>
-                              <span className="font-bold text-gray-600">
-                                {usdAmount.toLocaleString('en-US', { maximumFractionDigits: 2 })}
-                              </span>
-                              <span className="text-teal-800 flex items-center justify-center">
-                                <SaudiRiyalIcon className="w-3 h-3" />
-                              </span>
-                              <span className="font-extrabold text-teal-900">
-                                {sarAmount.toLocaleString('en-US', { maximumFractionDigits: 2 })}
-                              </span>
+                          {cat.splitByReligion ? (
+                            <div className="bg-teal-50/60 border border-teal-100 rounded-xl px-2.5 py-1.5 grid grid-cols-2 gap-2 text-[11px]">
+                              <div className="flex flex-col items-center border-l border-teal-200/70 pl-1.5">
+                                <span className="text-[10px] font-bold text-emerald-700">
+                                  {meta.gender === 'female' ? 'مسلمة' : 'مسلم'}
+                                </span>
+                                <span dir="ltr" className="font-mono font-bold text-gray-600">
+                                  ${calculateMilestoneUsdAmount(cat.muslimFee || 0, ms.percentage).toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                                </span>
+                                <span dir="ltr" className="inline-flex items-center gap-0.5 font-mono font-extrabold text-teal-900">
+                                  <SaudiRiyalIcon className="w-2.5 h-2.5 text-teal-800" />
+                                  {calculateMilestoneSarAmount(cat.muslimFee || 0, ms.percentage).toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                                </span>
+                              </div>
+                              <div className="flex flex-col items-center">
+                                <span className="text-[10px] font-bold text-slate-600">
+                                  {meta.gender === 'female' ? 'غير مسلمة' : 'غير مسلم'}
+                                </span>
+                                <span dir="ltr" className="font-mono font-bold text-gray-600">
+                                  ${calculateMilestoneUsdAmount(cat.nonMuslimFee || 0, ms.percentage).toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                                </span>
+                                <span dir="ltr" className="inline-flex items-center gap-0.5 font-mono font-extrabold text-teal-900">
+                                  <SaudiRiyalIcon className="w-2.5 h-2.5 text-teal-800" />
+                                  {calculateMilestoneSarAmount(cat.nonMuslimFee || 0, ms.percentage).toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                                </span>
+                              </div>
                             </div>
-                          </div>
+                          ) : (
+                            <div className="bg-teal-50/60 border border-teal-100 rounded-xl px-3 py-1.5 flex justify-center">
+                              <div dir="ltr" className="inline-grid grid-cols-[14px_auto] gap-x-1.5 gap-y-0.5 items-center text-left font-mono text-xs leading-tight">
+                                <span className="text-gray-500 font-bold text-center">$</span>
+                                <span className="font-bold text-gray-600">
+                                  {usdAmount.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                                </span>
+                                <span className="text-teal-800 flex items-center justify-center">
+                                  <SaudiRiyalIcon className="w-3 h-3" />
+                                </span>
+                                <span className="font-extrabold text-teal-900">
+                                  {sarAmount.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                                </span>
+                              </div>
+                            </div>
+                          )}
                         </div>
 
                         <div className="md:col-span-1 flex justify-end md:justify-center">
@@ -1062,17 +1204,42 @@ export default function OfficeFinancialConfig({
                                 key={meta.key}
                                 className="rounded-lg bg-white border border-gray-100 p-3 flex flex-col gap-1.5"
                               >
-                                <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
                                   <span className="text-xs font-bold text-gray-900">{meta.label}</span>
-                                  <div className="flex items-center gap-3 font-mono text-xs" dir="ltr">
-                                    <span className="font-bold text-gray-700">
-                                      ${Number(c.totalFee || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}
-                                    </span>
-                                    <span className="inline-flex items-center gap-1 font-bold text-teal-800">
-                                      <SaudiRiyalIcon className="w-3 h-3" />
-                                      {convertUsdToSar(c.totalFee).toLocaleString('en-US', { maximumFractionDigits: 2 })}
-                                    </span>
-                                  </div>
+                                  {c.splitByReligion ? (
+                                    <div className="flex items-center gap-3 text-xs flex-wrap">
+                                      <span className="inline-flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 rounded-md px-2 py-0.5">
+                                        <span className="font-bold text-emerald-700">{meta.gender === 'female' ? 'مسلمة' : 'مسلم'}:</span>
+                                        <span dir="ltr" className="font-mono font-bold text-gray-700">
+                                          ${Number(c.muslimFee || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                                        </span>
+                                        <span dir="ltr" className="inline-flex items-center gap-0.5 font-mono font-bold text-teal-800">
+                                          <SaudiRiyalIcon className="w-3 h-3" />
+                                          {convertUsdToSar(c.muslimFee || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                                        </span>
+                                      </span>
+                                      <span className="inline-flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-md px-2 py-0.5">
+                                        <span className="font-bold text-slate-600">{meta.gender === 'female' ? 'غير مسلمة' : 'غير مسلم'}:</span>
+                                        <span dir="ltr" className="font-mono font-bold text-gray-700">
+                                          ${Number(c.nonMuslimFee || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                                        </span>
+                                        <span dir="ltr" className="inline-flex items-center gap-0.5 font-mono font-bold text-teal-800">
+                                          <SaudiRiyalIcon className="w-3 h-3" />
+                                          {convertUsdToSar(c.nonMuslimFee || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                                        </span>
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <div className="flex items-center gap-3 font-mono text-xs" dir="ltr">
+                                      <span className="font-bold text-gray-700">
+                                        ${Number(c.totalFee || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                                      </span>
+                                      <span className="inline-flex items-center gap-1 font-bold text-teal-800">
+                                        <SaudiRiyalIcon className="w-3 h-3" />
+                                        {convertUsdToSar(c.totalFee).toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                                      </span>
+                                    </div>
+                                  )}
                                 </div>
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   {(c.milestones || []).map((m: OfficeFeeMilestone, i: number) => (

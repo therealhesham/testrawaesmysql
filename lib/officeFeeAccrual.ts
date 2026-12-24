@@ -3,6 +3,7 @@ import {
   normalizeOfficeFeeSettings,
   calculateMilestoneUsdAmount,
   convertUsdToSar,
+  resolveCategoryTotalFee,
   WORKER_FEE_CATEGORIES,
   WorkerFeeCategoryKey,
 } from 'lib/officeFeeSettings';
@@ -46,6 +47,7 @@ export async function triggerOfficeFeeAccrualForStage(
             Name: true,
             Passportnumber: true,
             gender: true,
+            Religion: true,
             officeName: true,
             office: { select: { id: true, office: true } },
           },
@@ -164,7 +166,13 @@ export async function triggerOfficeFeeAccrualForStage(
       typeof rawSettings === 'string' ? JSON.parse(rawSettings) : rawSettings;
     const feeSettings = normalizeOfficeFeeSettings(parsedSettings);
     const catSetting = feeSettings.categories[effectiveCategory];
-    if (!catSetting || !catSetting.enabled || Number(catSetting.totalFee) <= 0) {
+    const workerReligion = order.HomeMaid.Religion || order.Religion || null;
+    const { totalFee: resolvedTotalFee, religionLabel } = resolveCategoryTotalFee(
+      catSetting,
+      workerReligion,
+      isDebitToOffice ? 'male' : 'female'
+    );
+    if (!catSetting || !catSetting.enabled || resolvedTotalFee <= 0) {
       return { createdCount: 0, createdIds };
     }
 
@@ -173,8 +181,11 @@ export async function triggerOfficeFeeAccrualForStage(
     );
     if (matchingMilestones.length === 0) return { createdCount: 0, createdIds };
 
-    const categoryLabel =
+    const baseCategoryLabel =
       WORKER_FEE_CATEGORIES.find((c) => c.key === effectiveCategory)?.label || effectiveCategory;
+    const categoryLabel = religionLabel
+      ? `${baseCategoryLabel} - ${religionLabel}`
+      : baseCategoryLabel;
     const clientName = order.client?.fullname || order.ClientName || '';
     const contractNumber = order.arrivals?.[0]?.InternalmusanedContract?.trim() || `#${orderId}`;
     const contractDate = order.arrivals?.[0]?.DateOfApplication
@@ -195,7 +206,7 @@ export async function triggerOfficeFeeAccrualForStage(
       );
       if (existingRows?.length > 0) continue;
 
-      const usdAmount = calculateMilestoneUsdAmount(catSetting.totalFee, ms.percentage);
+      const usdAmount = calculateMilestoneUsdAmount(resolvedTotalFee, ms.percentage);
       if (usdAmount <= 0) continue;
       const sarAmount = convertUsdToSar(usdAmount);
 
@@ -348,6 +359,7 @@ export async function reconcileOfficeFeesOnContractDateChange(params: {
         HomeMaid: {
           select: {
             Name: true,
+            Religion: true,
             officeName: true,
             office: { select: { id: true, office: true } },
           },
@@ -419,6 +431,16 @@ export async function reconcileOfficeFeesOnContractDateChange(params: {
     }
 
     const catSetting = newAgreementSettings?.categories?.[effectiveCategory];
+    const workerReligionReconcile = order?.HomeMaid?.Religion || order?.Religion || null;
+    const { totalFee: resolvedReconcileFee, religionLabel: reconcileReligionLabel } =
+      resolveCategoryTotalFee(
+        catSetting,
+        workerReligionReconcile,
+        isDebitFee ? 'male' : 'female'
+      );
+    const effectiveCategoryDisplay = reconcileReligionLabel
+      ? `${categoryLabel} - ${reconcileReligionLabel}`
+      : categoryLabel;
     const updatedSummaries: string[] = [];
     const postedSummaries: string[] = [];
     let updatedCount = 0;
@@ -441,13 +463,13 @@ export async function reconcileOfficeFeesOnContractDateChange(params: {
         continue;
       }
 
-      if (catSetting && catSetting.enabled && Number(catSetting.totalFee) > 0 && fee.stageField) {
+      if (catSetting && catSetting.enabled && resolvedReconcileFee > 0 && fee.stageField) {
         const matchedMs = catSetting.milestones.find(
           (m: any) => m.stageField === fee.stageField && Number(m.percentage) > 0
         );
         if (matchedMs) {
-          const newUsd = calculateMilestoneUsdAmount(catSetting.totalFee, matchedMs.percentage);
-          const baseDesc = `رسوم مكتب خارجي (${categoryLabel}) - ${matchedMs.percentage}% عند ${matchedMs.stageLabel}`;
+          const newUsd = calculateMilestoneUsdAmount(resolvedReconcileFee, matchedMs.percentage);
+          const baseDesc = `رسوم مكتب خارجي (${effectiveCategoryDisplay}) - ${matchedMs.percentage}% عند ${matchedMs.stageLabel}`;
           const newDesc = `${baseDesc}\n${dateChangeNote}`;
           const updateDebit = isDebitFee ? newUsd : 0;
           const updateCredit = isDebitFee ? 0 : newUsd;
@@ -599,6 +621,7 @@ export async function handleOfficeFeeStageReverted(params: {
         HomeMaid: {
           select: {
             Name: true,
+            Religion: true,
             officeName: true,
             office: { select: { id: true, office: true } },
           },

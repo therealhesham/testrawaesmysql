@@ -58,7 +58,92 @@ export interface OfficeCategoryFeeSetting {
   category: WorkerFeeCategoryKey;
   enabled: boolean;
   totalFee: number;
+  splitByReligion?: boolean;
+  muslimFee?: number;
+  nonMuslimFee?: number;
   milestones: OfficeFeeMilestone[];
+}
+
+export type WorkerReligionGroup = 'muslim' | 'non_muslim' | 'unknown';
+
+export function classifyWorkerReligion(religion?: string | null): WorkerReligionGroup {
+  const raw = String(religion || '').trim().toLowerCase();
+  if (!raw) return 'unknown';
+
+  // Explicit non-Muslim indicators MUST be checked BEFORE "مسلم" / "muslim"
+  if (
+    raw.includes('غير مسلم') ||
+    raw.includes('غير مسل') ||
+    raw.includes('non-muslim') ||
+    raw.includes('non muslim') ||
+    raw.includes('nonmuslim') ||
+    raw.includes('not muslim') ||
+    raw.includes('christian') ||
+    raw.includes('مسيح') ||
+    raw.includes('كاثوليك') ||
+    raw.includes('catholic') ||
+    raw.includes('أرثوذكس') ||
+    raw.includes('ارثوذكس') ||
+    raw.includes('orthodox') ||
+    raw.includes('protestant') ||
+    raw.includes('بروتستانت') ||
+    raw.includes('hindu') ||
+    raw.includes('هندوس') ||
+    raw.includes('buddh') ||
+    raw.includes('بوذ') ||
+    raw.includes('أخرى') ||
+    raw.includes('اخرى') ||
+    raw.includes('other')
+  ) {
+    return 'non_muslim';
+  }
+
+  if (
+    raw.includes('مسلم') ||
+    raw.includes('إسلام') ||
+    raw.includes('اسلام') ||
+    raw.includes('muslim') ||
+    raw.includes('moslem') ||
+    raw.includes('islam')
+  ) {
+    return 'muslim';
+  }
+
+  // Any other non-empty religion string is non-Muslim
+  return 'non_muslim';
+}
+
+export function resolveCategoryTotalFee(
+  cat: OfficeCategoryFeeSetting | undefined | null,
+  workerReligion?: string | null,
+  gender: 'female' | 'male' = 'female'
+): { totalFee: number; religionLabel: string | null } {
+  if (!cat) return { totalFee: 0, religionLabel: null };
+  if (!cat.splitByReligion) {
+    return { totalFee: Math.max(0, Number(cat.totalFee) || 0), religionLabel: null };
+  }
+
+  const group = classifyWorkerReligion(workerReligion);
+  if (group === 'muslim') {
+    return {
+      totalFee: Math.max(0, Number(cat.muslimFee) || 0),
+      religionLabel: gender === 'female' ? 'مسلمة' : 'مسلم',
+    };
+  }
+  if (group === 'non_muslim') {
+    return {
+      totalFee: Math.max(0, Number(cat.nonMuslimFee) || 0),
+      religionLabel: gender === 'female' ? 'غير مسلمة' : 'غير مسلم',
+    };
+  }
+  // Fallback if worker religion is completely missing
+  const fallback =
+    Number(cat.totalFee) > 0
+      ? Number(cat.totalFee)
+      : Number(cat.nonMuslimFee) > 0
+        ? Number(cat.nonMuslimFee)
+        : Number(cat.muslimFee) || 0;
+  return { totalFee: Math.max(0, fallback), religionLabel: 'ديانة غير محددة' };
 }
 
 export interface OfficeFeeSettings {
@@ -76,6 +161,9 @@ export function createEmptyOfficeFeeSettings(): OfficeFeeSettings {
       category: cat.key,
       enabled: false,
       totalFee: 0,
+      splitByReligion: false,
+      muslimFee: 0,
+      nonMuslimFee: 0,
       milestones: [],
     };
   }
@@ -125,6 +213,9 @@ export function normalizeOfficeFeeSettings(raw: any): OfficeFeeSettings {
       category: cat.key,
       enabled: Boolean(incoming.enabled),
       totalFee: Math.max(0, Number(incoming.totalFee) || 0),
+      splitByReligion: Boolean(incoming.splitByReligion),
+      muslimFee: Math.max(0, Number(incoming.muslimFee) || 0),
+      nonMuslimFee: Math.max(0, Number(incoming.nonMuslimFee) || 0),
       milestones,
     };
   }
@@ -168,7 +259,13 @@ export function validateOfficeFeeSettings(settings: OfficeFeeSettings): string |
     const cat = settings.categories[meta.key];
     if (!cat || !cat.enabled) continue;
 
-    if (Number(cat.totalFee) <= 0 || isNaN(Number(cat.totalFee))) {
+    if (cat.splitByReligion) {
+      const mFee = Number(cat.muslimFee);
+      const nmFee = Number(cat.nonMuslimFee);
+      if (isNaN(mFee) || mFee <= 0 || isNaN(nmFee) || nmFee <= 0) {
+        return `يجب إدخال مبلغ رسوم أكبر من صفر لكل من المسلم وغير المسلم في فئة "${meta.label}"`;
+      }
+    } else if (Number(cat.totalFee) <= 0 || isNaN(Number(cat.totalFee))) {
       return `يجب إدخال مبلغ رسوم أكبر من صفر لفئة "${meta.label}"`;
     }
     if (!Array.isArray(cat.milestones) || cat.milestones.length === 0) {
