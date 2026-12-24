@@ -753,19 +753,21 @@ export default function OfficeFinancialConfig({
                   </div>
 
                   {/* Fee Input(s) + Religion Split Toggle + Live SAR + Remove */}
-                  <div className="flex items-start sm:items-center gap-2.5 self-end md:self-auto shrink-0 flex-wrap justify-end">
+                  <div className="flex items-start gap-2.5 self-end md:self-auto shrink-0 flex-wrap justify-end">
                     <button
                       type="button"
                       onClick={() => toggleSplitByReligion(meta.key)}
                       title="تحديد رسوم مختلفة للمسلم وغير المسلم في هذه الفئة"
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      className={`h-10 inline-flex items-center gap-2 px-3.5 rounded-xl text-xs font-bold border transition cursor-pointer shrink-0 ${
+                        cat.splitByReligion ? 'mt-5' : ''
+                      } ${
                         cat.splitByReligion
-                          ? 'bg-teal-50 text-teal-800 border-teal-400'
-                          : 'bg-white text-gray-600 border-gray-200 hover:border-teal-300 hover:text-teal-800'
+                          ? 'bg-teal-50 text-teal-800 border-teal-500'
+                          : 'bg-white text-gray-700 border-gray-300 hover:border-teal-400 hover:text-teal-800'
                       }`}
                     >
                       <span
-                        className={`w-3.5 h-3.5 rounded flex items-center justify-center border text-[10px] ${
+                        className={`w-4 h-4 rounded flex items-center justify-center border text-[11px] leading-none transition ${
                           cat.splitByReligion
                             ? 'bg-[#1A4D4F] border-[#1A4D4F] text-white'
                             : 'border-gray-300 bg-white'
@@ -777,13 +779,13 @@ export default function OfficeFinancialConfig({
                     </button>
 
                     {cat.splitByReligion ? (
-                      <div className="flex items-start gap-2">
+                      <div className="flex items-start gap-2.5">
                         {/* Muslim Fee */}
                         <div className="flex flex-col items-end gap-1">
-                          <span className="text-[11px] font-bold text-emerald-700 self-start">
+                          <span className="h-4 leading-4 text-[11px] font-bold text-emerald-700 self-start">
                             {meta.gender === 'female' ? 'مسلمة' : 'مسلم'}
                           </span>
-                          <div className="relative w-32">
+                          <div className="relative w-36">
                             <input
                               type="text"
                               inputMode="decimal"
@@ -791,14 +793,14 @@ export default function OfficeFinancialConfig({
                               value={!cat.muslimFee ? '' : String(cat.muslimFee)}
                               onChange={(e) => updateCategoryFee(meta.key, e.target.value, 'muslimFee')}
                               placeholder="0.00"
-                              className="w-full bg-white border border-emerald-300 rounded-xl pl-7 pr-2.5 py-1.5 text-left font-mono text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                              className="w-full h-10 bg-white border border-emerald-300 rounded-xl pl-8 pr-3 text-left font-mono text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
                             />
-                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 pointer-events-none">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 pointer-events-none">
                               $
                             </span>
                           </div>
-                          <div dir="ltr" className="relative w-32 pl-7 pr-2.5 text-left flex items-center text-xs font-bold text-teal-800 font-mono">
-                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-teal-700 pointer-events-none">
+                          <div dir="ltr" className="relative w-36 pl-8 pr-3 text-left flex items-center text-xs font-bold text-teal-800 font-mono">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-teal-700 pointer-events-none">
                               <SaudiRiyalIcon className="w-3 h-3" />
                             </span>
                             <span>{convertUsdToSar(cat.muslimFee || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}</span>
@@ -807,10 +809,10 @@ export default function OfficeFinancialConfig({
 
                         {/* Non-Muslim Fee */}
                         <div className="flex flex-col items-end gap-1">
-                          <span className="text-[11px] font-bold text-slate-600 self-start">
+                          <span className="h-4 leading-4 text-[11px] font-bold text-slate-600 self-start">
                             {meta.gender === 'female' ? 'غير مسلمة' : 'غير مسلم'}
                           </span>
-                          <div className="relative w-32">
+                          <div className="relative w-36">
                             <input
                               type="text"
                               inputMode="decimal"
@@ -818,14 +820,14 @@ export default function OfficeFinancialConfig({
                               value={!cat.nonMuslimFee ? '' : String(cat.nonMuslimFee)}
                               onChange={(e) => updateCategoryFee(meta.key, e.target.value, 'nonMuslimFee')}
                               placeholder="0.00"
-                              className="w-full bg-white border border-gray-300 rounded-xl pl-7 pr-2.5 py-1.5 text-left font-mono text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                              className="w-full h-10 bg-white border border-gray-300 rounded-xl pl-8 pr-3 text-left font-mono text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
                             />
-                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 pointer-events-none">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 pointer-events-none">
                               $
                             </span>
                           </div>
-                          <div dir="ltr" className="relative w-32 pl-7 pr-2.5 text-left flex items-center text-xs font-bold text-teal-800 font-mono">
-                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-teal-700 pointer-events-none">
+                          <div dir="ltr" className="relative w-36 pl-8 pr-3 text-left flex items-center text-xs font-bold text-teal-800 font-mono">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-teal-700 pointer-events-none">
                               <SaudiRiyalIcon className="w-3 h-3" />
                             </span>
                             <span>{convertUsdToSar(cat.nonMuslimFee || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}</span>
@@ -842,7 +844,7 @@ export default function OfficeFinancialConfig({
                             value={cat.totalFee === 0 ? '' : String(cat.totalFee)}
                             onChange={(e) => updateCategoryFee(meta.key, e.target.value)}
                             placeholder="0.00"
-                            className="w-full bg-white border border-gray-300 rounded-xl pl-8 pr-3 py-2 text-left font-mono text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
+                            className="w-full h-10 bg-white border border-gray-300 rounded-xl pl-8 pr-3 text-left font-mono text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
                           />
                           <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 pointer-events-none">
                             $
@@ -861,7 +863,9 @@ export default function OfficeFinancialConfig({
                       type="button"
                       onClick={() => hideCategory(meta.key)}
                       title="إزالة الفئة من هذا المكتب"
-                      className="p-2 rounded-xl text-gray-400 hover:text-red-600 hover:bg-red-50 transition"
+                      className={`h-10 w-10 flex items-center justify-center rounded-xl text-gray-400 hover:text-red-600 hover:bg-red-50 transition shrink-0 ${
+                        cat.splitByReligion ? 'mt-5' : ''
+                      }`}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
