@@ -1038,6 +1038,14 @@ const cookieHeader = req.headers.cookie;
             logMessage = `تعديل موافقة السفارة السعودية في الطلب #${id} من "${oldEmbassy}" إلى "${value ? 'مكتمل' : 'غير مكتمل'}"`;
             break;
           case 'visaIssuance':
+            if (value) {
+              const existingVisaFile = order.arrivals[0]?.VisaFile;
+              if (!existingVisaFile || String(existingVisaFile).trim() === '') {
+                return res.status(400).json({
+                  error: 'يجب إرفاق ملف التأشيرة أولاً قبل تأكيد الإصدار',
+                });
+              }
+            }
             const oldVisa = order.arrivals[0]?.visaIssuanceDate ? 'مكتمل' : 'غير مكتمل';
             arrivalUpdate.visaIssuanceDate = value ? new Date() : null;
             updateData.bookingstatus = value ? 'visa_issued' : 'pending_visa';
@@ -1261,6 +1269,11 @@ const cookieHeader = req.headers.cookie;
           case 'visaIssuance':
               console.log('🛂 تعديل ملف التأشيرة');
               if (Object.prototype.hasOwnProperty.call(updatedData, 'visaFile')) {
+                if (!updatedData.visaFile && order.arrivals[0]?.visaIssuanceDate) {
+                  return res.status(400).json({
+                    error: 'لا يمكن حذف ملف التأشيرة بعد تأكيد الإصدار؛ يمكنك استبداله بملف آخر أو التراجع عن الإصدار أولاً',
+                  });
+                }
                 arrivalUpdate.VisaFile = updatedData.visaFile;
                 changes.push(`ملف التأشيرة: تم التحديث`);
               }
