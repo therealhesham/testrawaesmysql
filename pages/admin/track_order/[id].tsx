@@ -3318,21 +3318,29 @@ export default function TrackOrder() {
                     <button
                       className={`bg-teal-800 text-white px-4 py-2 rounded-md text-md hover:bg-teal-900 disabled:opacity-50 disabled:cursor-not-allowed`}
                       onClick={() => handleStatusUpdate('visaIssuance', true)}
-                      disabled={updating || !canCompleteStep('visaIssuance')}
-                      title={!canCompleteStep('visaIssuance') ? `يجب إكمال: ${getPreviousIncompleteStep('visaIssuance')}` : ''}
+                      disabled={updating || !canCompleteStep('visaIssuance') || !orderData.visaIssuance.visaFile}
+                      title={
+                        !canCompleteStep('visaIssuance')
+                          ? `يجب إكمال: ${getPreviousIncompleteStep('visaIssuance')}`
+                          : !orderData.visaIssuance.visaFile
+                            ? 'يجب إرفاق ملف التأشيرة أولاً'
+                            : ''
+                      }
                     >
                       تأكيد الإصدار
                     </button>
-                    {!canCompleteStep('visaIssuance') && (
+                    {!canCompleteStep('visaIssuance') ? (
                       <span className="text-red-600 text-sm">يجب إكمال: {getPreviousIncompleteStep('visaIssuance')}</span>
-                    )}
+                    ) : !orderData.visaIssuance.visaFile ? (
+                      <span className="text-red-600 text-sm">يجب إرفاق ملف التأشيرة أولاً لتأكيد الإصدار</span>
+                    ) : null}
                   </div>
                 ),
               },
               {
-                label: 'ملف التأشيرة',
+                label: 'ملف التأشيرة (إجباري)',
                 value: (
-                  <div className="flex items-center gap-2 justify-between w-full border border-gray-200 rounded p-2">
+                  <div className={`flex items-center gap-2 justify-between w-full border rounded p-2 ${!orderData.visaIssuance.visaFile ? 'border-amber-300 bg-amber-50/30' : 'border-gray-200'}`}>
                     <div className="flex items-center gap-2">
                       {orderData.visaIssuance.visaFile ? (
                         <div className="flex items-center gap-2">
@@ -3345,40 +3353,42 @@ export default function TrackOrder() {
                             <FileText className="w-4 h-4" />
                             عرض الملف
                           </a>
-                          <button
-                            onClick={async () => {
-                              if (!confirm('هل أنت متأكد من حذف الملف؟')) return;
-                              setUpdating(true);
-                              try {
-                                const response = await fetch(`/api/track_order/${id}`, {
-                                  method: 'PATCH',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({
-                                    section: 'visaIssuance',
-                                    updatedData: { visaFile: null }
-                                  }),
-                                });
-                                if (response.ok) {
-                                  setOrderData((prev: any) => ({
-                                    ...prev,
-                                    visaIssuance: { ...prev.visaIssuance, visaFile: null }
-                                  }));
-                                  await fetchOrderData();
+                          {!orderData.visaIssuance.issued && (
+                            <button
+                              onClick={async () => {
+                                if (!confirm('هل أنت متأكد من حذف الملف؟')) return;
+                                setUpdating(true);
+                                try {
+                                  const response = await fetch(`/api/track_order/${id}`, {
+                                    method: 'PATCH',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({
+                                      section: 'visaIssuance',
+                                      updatedData: { visaFile: null }
+                                    }),
+                                  });
+                                  if (response.ok) {
+                                    setOrderData((prev: any) => ({
+                                      ...prev,
+                                      visaIssuance: { ...prev.visaIssuance, visaFile: null }
+                                    }));
+                                    await fetchOrderData();
+                                  }
+                                } catch (error: any) {
+                                  console.error('Error deleting file:', error);
+                                } finally {
+                                  setUpdating(false);
                                 }
-                              } catch (error: any) {
-                                console.error('Error deleting file:', error);
-                              } finally {
-                                setUpdating(false);
-                              }
-                            }}
-                            className="text-red-500 hover:text-red-700 p-1"
-                            title="حذف الملف"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                              }}
+                              className="text-red-500 hover:text-red-700 p-1"
+                              title="حذف الملف"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       ) : (
-                        <span className="text-gray-400 text-sm">لا يوجد ملف مرفق</span>
+                        <span className="text-amber-700 text-sm">لا يوجد ملف مرفق (مطلوب قبل تأكيد الإصدار)</span>
                       )}
                     </div>
                     <label className={`bg-teal-800 hover:bg-teal-900 text-white px-3 py-1 rounded-md text-sm transition-colors duration-200 flex items-center gap-2 cursor-pointer ${updating ? 'opacity-50 cursor-not-allowed' : ''}`}>
