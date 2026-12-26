@@ -1,6 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import prisma from 'lib/prisma';
-import cookie from 'cookie';
 import { jwtDecode } from 'jwt-decode';
 import { sendInstallmentPaymentAccountingNotification } from 'lib/notificationsHelper';
 
@@ -108,18 +107,44 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       let paidBy = '';
       let userId: number | null = null;
       try {
-        const cookies = cookie.parse(req.headers?.cookie || '');
-        if (!cookies.authToken) {
+        // استخراج التوكن بأمان من req.cookies أو Cookie header أو Authorization Bearer
+        let authToken: string | undefined = req.cookies?.authToken;
+        if (!authToken && req.headers?.cookie) {
+          for (const part of req.headers.cookie.split(';')) {
+            const idx = part.indexOf('=');
+            if (idx > -1) {
+              const k = part.slice(0, idx).trim();
+              if (k === 'authToken') {
+                authToken = decodeURIComponent(part.slice(idx + 1).trim());
+                break;
+              }
+            }
+          }
+        }
+        if (!authToken && req.headers?.authorization?.startsWith('Bearer ')) {
+          authToken = req.headers.authorization.slice(7).trim();
+        }
+
+        if (!authToken) {
           return res.status(401).json({ message: 'يجب تسجيل الدخول لتسجيل سداد الدفعة' });
         }
-        const decoded = jwtDecode(cookies.authToken) as any;
+
+        const decoded = jwtDecode(authToken) as any;
         paidBy = decoded?.username || decoded?.name || '';
         if (decoded?.id) userId = Number(decoded.id);
+        if (!paidBy && userId && !isNaN(userId)) {
+          const dbUser = await prisma.user.findUnique({
+            where: { id: userId },
+            select: { username: true },
+          });
+          if (dbUser?.username) paidBy = dbUser.username;
+        }
         if (!paidBy && !userId) {
           return res.status(401).json({ message: 'جلسة الدخول غير صالحة' });
         }
         if (!paidBy) paidBy = 'موظف';
-      } catch {
+      } catch (authErr) {
+        console.error('Installment payment auth error:', authErr);
         return res.status(401).json({ message: 'جلسة الدخول غير صالحة' });
       }
 
