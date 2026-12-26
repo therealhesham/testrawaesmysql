@@ -87,6 +87,12 @@ const [professions, setProfessions] = useState<Array<{ id: number; name: string;
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [showErrorModal, setShowErrorModal] = useState(false);
   const [modalMessage, setModalMessage] = useState('');
+  const [createdWorkerId, setCreatedWorkerId] = useState<number | null>(null);
+  const [duplicatePassportWorker, setDuplicatePassportWorker] = useState<{
+    id: number;
+    name: string;
+    passport: string;
+  } | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [nationalities, setNationalities] = useState<Array<{ id: number; Country: string }>>([]);
   const [nationalityMenuOpen, setNationalityMenuOpen] = useState(false);
@@ -114,6 +120,59 @@ const [professions, setProfessions] = useState<Array<{ id: number; name: string;
       .map(([country, officeCount]) => ({ country, officeCount }))
       .sort((a, b) => a.country.localeCompare(b.country));
   }, [allOffices]);
+
+  // تحديد كود الدولة الافتراضي لرقم الجوال تلقائياً حسب الجنسية المختارة
+  const phoneDefaultCountry = React.useMemo(() => {
+    const low = String(formData.nationality || '').toLowerCase();
+    if (/kenya|كينيا/.test(low)) return 'KE';
+    if (/ethiopia|إثيوبيا|اثيوبيا/.test(low)) return 'ET';
+    if (/uganda|أوغندا|اوغندا/.test(low)) return 'UG';
+    if (/philippines|الفلبين|فلبين/.test(low)) return 'PH';
+    if (/bangladesh|بنجلاديش|بنغلاديش/.test(low)) return 'BD';
+    if (/india|الهند/.test(low)) return 'IN';
+    if (/pakistan|باكستان/.test(low)) return 'PK';
+    if (/sri\s*lanka|سريلانكا|سيرلانكا/.test(low)) return 'LK';
+    if (/indonesia|إندونيسيا|اندونيسيا/.test(low)) return 'ID';
+    if (/nepal|نيبال/.test(low)) return 'NP';
+    if (/burundi|بوروندي/.test(low)) return 'BI';
+    if (/tanzania|تنزانيا/.test(low)) return 'TZ';
+    if (/sudan|السودان/.test(low)) return 'SD';
+    if (/egypt|مصر/.test(low)) return 'EG';
+    if (/morocco|المغرب/.test(low)) return 'MA';
+    if (/yemen|اليمن/.test(low)) return 'YE';
+    if (/ghana|غانا/.test(low)) return 'GH';
+    if (/nigeria|نيجيريا/.test(low)) return 'NG';
+    if (/sierra\s*leone|سيراليون/.test(low)) return 'SL';
+    if (/madagascar|مدغشقر/.test(low)) return 'MG';
+    if (/vietnam|فيتنام/.test(low)) return 'VN';
+    return 'SA';
+  }, [formData.nationality]);
+
+  // فحص مبكر لتكرار رقم الجواز أثناء الإدخال
+  useEffect(() => {
+    const cleaned = (formData.passport || '').trim();
+    if (cleaned.length < 4) {
+      setDuplicatePassportWorker(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/homemaid/check-passport?passport=${encodeURIComponent(cleaned)}`);
+        if (!res.ok || cancelled) return;
+        const json = await res.json();
+        if (!cancelled) {
+          setDuplicatePassportWorker(json.exists && json.worker ? json.worker : null);
+        }
+      } catch {
+        if (!cancelled) setDuplicatePassportWorker(null);
+      }
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [formData.passport]);
 
   const handleSelectNationality = (countryVal: string) => {
     const filtered = allOffices.filter((office) => {
@@ -523,6 +582,9 @@ const handleHomemaidImageChange = async (
 
       const result = await response.json();
       console.log('API response:', result);
+      const newId = result?.id || result?.homemaid?.id || result?.data?.id || null;
+      setCreatedWorkerId(newId ? Number(newId) : null);
+      setDuplicatePassportWorker(null);
       setFormData({
         name: '',
         gender: 'female',
@@ -727,12 +789,27 @@ const handleHomemaidImageChange = async (
               </div>
               <h2 className="text-xl font-semibold text-green-600 mb-4">نجح!</h2>
               <p className="text-gray-700 mb-6">{modalMessage}</p>
-              <button
-                className="bg-teal-800 text-white px-4 py-2 rounded-md hover:bg-teal-900"
-                onClick={() => setShowSuccessModal(false)}
-              >
-                موافق
-              </button>
+              <div className="flex items-center justify-center gap-2.5">
+                {createdWorkerId && (
+                  <button
+                    type="button"
+                    className="bg-[#1A4D4F] text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-[#164044] transition-colors cursor-pointer"
+                    onClick={() => router.push(`/admin/homemaidinfo?id=${createdWorkerId}`)}
+                  >
+                    فتح ملف العاملة الآن
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="border border-gray-300 bg-white text-gray-700 px-4 py-2 rounded-lg text-sm font-semibold hover:bg-gray-50 transition-colors cursor-pointer"
+                  onClick={() => {
+                    setShowSuccessModal(false);
+                    setCreatedWorkerId(null);
+                  }}
+                >
+                  إضافة عاملة أخرى
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -1279,6 +1356,21 @@ const handleHomemaidImageChange = async (
                           }`}
                         />
                         {errors.passport && <p className="text-red-500 text-xs mt-1">{errors.passport}</p>}
+                        {duplicatePassportWorker && (
+                          <div className="mt-1.5 p-2 rounded-lg bg-red-50 border border-red-200 text-[11px] text-red-700 flex items-center justify-between gap-2">
+                            <span>
+                              مكرر: مسجّل لـ <strong>{duplicatePassportWorker.name}</strong> (#{duplicatePassportWorker.id})
+                            </span>
+                            <a
+                              href={`/admin/homemaidinfo?id=${duplicatePassportWorker.id}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-bold underline shrink-0"
+                            >
+                              فتح الملف
+                            </a>
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex flex-col">
@@ -1318,8 +1410,9 @@ const handleHomemaidImageChange = async (
                           رقم الجوال <span className="text-[10px] font-normal text-gray-400">(اختياري)</span>
                         </label>
                         <PhoneInput
+                          key={`phone-${phoneDefaultCountry}`}
                           international
-                          defaultCountry="SA"
+                          defaultCountry={phoneDefaultCountry as any}
                           value={formData.mobile}
                           onChange={handlePhoneChange}
                           placeholder="أدخل رقم الجوال"

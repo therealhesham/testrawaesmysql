@@ -1461,6 +1461,8 @@ export default function WorkersDirectoryPage({
   // Bulk selection state
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkProcessing, setBulkProcessing] = useState(false);
+  const [exportingExcel, setExportingExcel] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [togglingApproveId, setTogglingApproveId] = useState<number | null>(null);
   const [confirmDeleteIds, setConfirmDeleteIds] = useState<number[] | null>(null);
 
@@ -2152,6 +2154,8 @@ export default function WorkersDirectoryPage({
   };
 
   const handleExportAllExcel = async () => {
+    if (exportingExcel) return;
+    setExportingExcel(true);
     try {
       const params = buildExportParams();
       const res = await fetch(`/api/homemaidprisma?${params.toString()}`);
@@ -2162,10 +2166,14 @@ export default function WorkersDirectoryPage({
       );
     } catch {
       showToast('فشل تصدير البيانات', 'error');
+    } finally {
+      setExportingExcel(false);
     }
   };
 
   const handleExportPDF = async () => {
+    if (exportingPdf) return;
+    setExportingPdf(true);
     try {
       const params = buildExportParams();
       const res = await fetch(`/api/homemaidprisma?${params.toString()}`);
@@ -2186,33 +2194,60 @@ export default function WorkersDirectoryPage({
         doc.setFont('Amiri', 'normal');
       }
       doc.setFontSize(14);
-      const titleText = `${pageTitle} — ${contractType === 'recruitment' ? 'الاستقدام' : 'التأجير'}`;
+      const titleText = `${pageTitle} — ${contractType === 'recruitment' ? 'الاستقدام' : 'التأجير'}${statusTab === 'reserved' ? ' (المحجوزات)' : ''}`;
       doc.text(titleText, doc.internal.pageSize.width - 14, 18, { align: 'right' });
 
-      const headers = [
-        'الرقم',
-        'الاسم',
-        'الجنسية',
-        'المكتب',
-        'رقم الجواز',
-        'نهاية الجواز',
-        'العمر',
-        'الحالة',
-        'الاعتماد',
-      ].reverse();
+      const headers = (
+        statusTab === 'reserved'
+          ? [
+              'الرقم',
+              'الاسم',
+              'الجنسية',
+              'المكتب',
+              'رقم الجواز',
+              'رقم العقد',
+              'اسم العميل',
+              'نوع التعاقد',
+              'مرحلة الطلب',
+            ]
+          : [
+              'الرقم',
+              'الاسم',
+              'الجنسية',
+              'المكتب',
+              'رقم الجواز',
+              'نهاية الجواز',
+              'العمر',
+              'الحالة',
+              'الاعتماد',
+            ]
+      ).reverse();
 
       const body = rows.map((r) =>
-        [
-          String(r.id),
-          r.Name || '—',
-          r.office?.Country || '—',
-          r.office?.office || '—',
-          r.Passportnumber || '—',
-          formatYmd(r.PassportEnd),
-          calculateAge(r.dateofbirth),
-          r.isReserved ? 'محجوز' : 'متاح',
-          r.isApproved ? 'معتمد' : 'بانتظار الاعتماد',
-        ].reverse()
+        (statusTab === 'reserved'
+          ? [
+              String(r.id),
+              r.Name || '—',
+              r.office?.Country || '—',
+              r.office?.office || '—',
+              r.Passportnumber || '—',
+              r.activeOrder?.contractNumber || (r.activeOrder ? `#${r.activeOrder.id}` : '—'),
+              r.activeOrder?.clientName || '—',
+              getOrderContractCategoryLabel(r.activeOrder?.workerFeeCategory),
+              r.activeOrder?.stageLabel || '—',
+            ]
+          : [
+              String(r.id),
+              r.Name || '—',
+              r.office?.Country || '—',
+              r.office?.office || '—',
+              r.Passportnumber || '—',
+              formatYmd(r.PassportEnd),
+              calculateAge(r.dateofbirth),
+              r.isReserved ? 'محجوز' : 'متاح',
+              r.isApproved ? 'معتمد' : 'بانتظار الاعتماد',
+            ]
+        ).reverse()
       );
 
       doc.autoTable({
@@ -2227,6 +2262,8 @@ export default function WorkersDirectoryPage({
       showToast(`تم تصدير ${rows.length} سجل إلى PDF`);
     } catch {
       showToast('فشل تصدير PDF', 'error');
+    } finally {
+      setExportingPdf(false);
     }
   };
 
@@ -2391,18 +2428,28 @@ export default function WorkersDirectoryPage({
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                disabled={exportingExcel}
                 onClick={handleExportAllExcel}
-                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 disabled:opacity-60 disabled:cursor-not-allowed transition-colors cursor-pointer"
               >
-                <Download className="w-4 h-4" />
+                {exportingExcel ? (
+                  <span className="w-3.5 h-3.5 rounded-full border-2 border-white border-t-transparent animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
                 <span>Excel</span>
               </button>
               <button
                 type="button"
+                disabled={exportingPdf}
                 onClick={handleExportPDF}
-                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#1A4D4F] text-white text-xs font-bold hover:bg-[#164044] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#1A4D4F] text-white text-xs font-bold hover:bg-[#164044] disabled:opacity-60 disabled:cursor-not-allowed transition-colors cursor-pointer"
               >
-                <FileText className="w-4 h-4" />
+                {exportingPdf ? (
+                  <span className="w-3.5 h-3.5 rounded-full border-2 border-white border-t-transparent animate-spin" />
+                ) : (
+                  <FileText className="w-4 h-4" />
+                )}
                 <span>PDF</span>
               </button>
             </div>

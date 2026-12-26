@@ -2,7 +2,6 @@ import { useState, useRef, useEffect, useMemo } from 'react';
 import Head from 'next/head';
 import { useRouter } from 'next/router';
 import Layout from 'example/containers/Layout';
-import AutomaticPreview from '../../components/AutomaticPreview';
 import { useToast } from '../../components/GlobalToast';
 import { getCountryFlagUrl } from 'lib/flagHelper';
 import { cleanArabicLabel, formatCleanSalary, printWorkerCvPdf } from 'lib/workerCvPdf';
