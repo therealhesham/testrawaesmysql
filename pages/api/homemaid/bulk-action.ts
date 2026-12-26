@@ -1,7 +1,11 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import prisma from 'lib/prisma';
 import { jwtDecode } from 'jwt-decode';
-import { normalizeWorkerDisplayOrder } from 'lib/workerDisplayOrder';
+import {
+  buildWorkerScopeWhere,
+  isWorkerReservedFromOrders,
+  normalizeWorkerDisplayOrder,
+} from 'lib/workerDisplayOrder';
 
 function getAuthToken(req: NextApiRequest): string | null {
   const authHeader = req.headers.authorization;
@@ -48,14 +52,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(401).json({ message: 'جلسة غير صالحة' });
     }
 
-    const { action, ids, field, value } = req.body as {
-      action?: 'approve' | 'unapprove' | 'delete' | 'bulk_update';
+    const { action, ids, field, value, genderMode, contractType } = req.body as {
+      action?: 'approve' | 'unapprove' | 'delete' | 'bulk_update' | 'push_to_top';
       ids?: Array<number | string>;
       field?: string;
       value?: any;
+      genderMode?: 'female' | 'male';
+      contractType?: 'recruitment' | 'rental';
     };
 
-    if (!action || !['approve', 'unapprove', 'delete', 'bulk_update'].includes(action)) {
+    if (!action || !['approve', 'unapprove', 'delete', 'bulk_update', 'push_to_top'].includes(action)) {
       return res.status(400).json({ message: 'إجراء غير صالح' });
     }
 
@@ -112,8 +118,102 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       });
     }
 
+    if (action === 'push_to_top') {
+      const scopeGender: 'female' | 'male' = genderMode === 'male' ? 'male' : 'female';
+      const scopeContract: 'recruitment' | 'rental' = contractType === 'rental' ? 'rental' : 'recruitment';
+      const scopeWhere = buildWorkerScopeWhere(scopeGender, scopeContract);
+
+      const rows = await prisma.homemaid.findMany({
+        where: scopeWhere,
+        orderBy: [{ displayOrder: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true,
+          displayOrder: true,
+          isApproved: true,
+          NewOrder: { select: { bookingstatus: true } },
+        },
+      });
+
+      const selectedSet = new Set(cleanIds);
+      const tier1Selected: typeof rows = [];
+      const tier1Rest: typeof rows = [];
+      const tier2Unapproved: typeof rows = [];
+      const tier3Reserved: typeof rows = [];
+
+      for (const r of rows) {
+        if (isWorkerReservedFromOrders(r.NewOrder)) {
+          tier3Reserved.push(r);
+        } else if (r.isApproved) {
+          if (selectedSet.has(r.id)) tier1Selected.push(r);
+          else tier1Rest.push(r);
+        } else {
+          tier2Unapproved.push(r);
+        }
+      }
+
+      if (tier1Selected.length === 0) {
+        return res.status(400).json({
+          message: 'يمكن رفع السجلات المتوفرة للحجز (المعتمدة وغير المحجوزة) فقط إلى المقدمة',
+        });
+      }
+
+      const ordered = [...tier1Selected, ...tier1Rest, ...tier2Unapproved, ...tier3Reserved];
+      const total = ordered.length;
+      const updates: Array<{ id: number; displayOrder: number }> = [];
+      for (let i = 0; i < total; i++) {
+        const nextOrder = total - i;
+        if (ordered[i].displayOrder !== nextOrder) {
+          updates.push({ id: ordered[i].id, displayOrder: nextOrder });
+        }
+      }
+
+      if (updates.length > 0) {
+        await prisma.$transaction(
+          updates.map((u) =>
+            prisma.homemaid.update({
+              where: { id: u.id },
+              data: { displayOrder: u.displayOrder },
+            })
+          )
+        );
+      }
+
+      if (userId) {
+        try {
+          await prisma.systemUserLogs.create({
+            data: {
+              userId,
+              actionType: 'update',
+              beneficiary: 'homemaid',
+              pageRoute: '/admin/fulllist',
+              action: `رفع ${tier1Selected.length} سجل إلى مقدمة ترتيب العرض`,
+              details: `المعرفات: ${tier1Selected.map((r) => r.id).join(', ')}`,
+            } as any,
+          });
+        } catch {}
+      }
+
+      const skippedCount = cleanIds.length - tier1Selected.length;
+      return res.status(200).json({
+        success: true,
+        affected: tier1Selected.length,
+        message:
+          skippedCount > 0
+            ? `تم رفع ${tier1Selected.length} سجل إلى المقدمة (تجاهل ${skippedCount} غير متوفر للحجز)`
+            : `تم رفع ${tier1Selected.length} سجل إلى مقدمة القائمة بنجاح`,
+      });
+    }
+
     if (action === 'bulk_update') {
-      const allowedFields = ['gender', 'professionId', 'contractType', 'officeName', 'isApproved'];
+      const allowedFields = [
+        'gender',
+        'professionId',
+        'contractType',
+        'officeName',
+        'isApproved',
+        'Religion',
+        'Salary',
+      ];
       if (!field || !allowedFields.includes(field)) {
         return res.status(400).json({ message: 'الحقل المختار غير مدعوم للتعديل الجماعي' });
       }
@@ -161,6 +261,21 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         const approved = value === true || value === 'true' || value === 1 || value === '1';
         updateData.isApproved = approved;
         humanDesc = `حالة الاعتماد إلى "${approved ? 'تم الاعتماد' : 'بانتظار الاعتماد'}"`;
+      } else if (field === 'Religion') {
+        const rel = String(value || '').trim();
+        if (!rel) {
+          return res.status(400).json({ message: 'يرجى تحديد الديانة' });
+        }
+        updateData.Religion = rel;
+        humanDesc = `الديانة إلى "${rel}"`;
+      } else if (field === 'Salary') {
+        const cleaned = String(value ?? '').replace(/[^0-9.]/g, '').trim();
+        const num = Number(cleaned);
+        if (!cleaned || !Number.isFinite(num) || num <= 0) {
+          return res.status(400).json({ message: 'يرجى إدخال راتب شهري صالح أكبر من صفر' });
+        }
+        updateData.Salary = String(num);
+        humanDesc = `الراتب الشهري إلى "${num} ر.س"`;
       }
 
       const updated = await prisma.homemaid.updateMany({

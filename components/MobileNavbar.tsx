@@ -52,12 +52,11 @@ const menuItems: MenuItem[] = [
   { id: 3, label: "قائمة العملاء", icon: PeopleIcon, link: "/admin/clients" },
   {
     id: 4,
-    label: "ادارة العاملات",
+    label: "إدارة العمالة",
     icon: PeopleIcon,
     subItems: [
-      { id: 41, label: "قائمة العاملات", link: "/admin/fulllist" },
-      { id: 42, label: "العاملات المتاحات", link: "/admin/availablelist" },
-      { id: 43, label: "العاملات المحجوزات", link: "/admin/bookedlist" },
+      { id: 41, label: "عمالة نسائية", link: "/admin/fulllist" },
+      { id: 42, label: "عمالة رجالية", link: "/admin/male-workers" },
     ],
   },
   {

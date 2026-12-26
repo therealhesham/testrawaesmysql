@@ -4,6 +4,7 @@ import '../../lib/loggers';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { PrismaClient, Prisma } from '@prisma/client';
 import { jwtDecode } from 'jwt-decode';
+import { normalizeWorkerDisplayOrder } from 'lib/workerDisplayOrder';
 import eventBus from 'lib/eventBus';
 
 const prisma = new PrismaClient();
@@ -378,46 +379,63 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (!createData.gender) {
       createData.gender = matchedProfessionGender || 'female';
     }
+    const targetContractType: 'recruitment' | 'rental' =
+      req.body?.contractType === 'rental' ? 'rental' : 'recruitment';
+    createData.contractType = targetContractType;
     
     if (officeRelation) createData.office = officeRelation;
     if (professionRelation) createData.profession = professionRelation;
 
     console.log('Final Data Saving to DB:', JSON.stringify(createData, null, 2));
 
-    // جلب أعلى displayOrder من الجدول
-    const maxDisplayOrder = await prisma.homemaid.findFirst({
-      orderBy: {
-        displayOrder: 'desc'
-      },
-      select: {
-        displayOrder: true
-      }
-    });
-
-    const newDisplayOrder = maxDisplayOrder?.displayOrder ? maxDisplayOrder.displayOrder + 1 : 1;
-    createData.displayOrder = newDisplayOrder;
+    // القيمة الابتدائية 0 ثم يُعاد ترتيب الفئات تلقائياً بحيث تأتي العاملة الجديدة (بانتظار الاعتماد) بعد المعتمدات مباشرة
+    createData.displayOrder = 0;
 
     const homemaidRecord = await prisma.homemaid.create({
-      data: { ...createData, notes: req.body.notes }
+      data: { ...createData, notes: null }
     });
-    console.log('🔍 Notes:', notes);
 
-    // ✅ إرسال الحدث بعد الرد حتى لا يؤخر العميل
-   try {
-    // logs
-    const token = jwtDecode(req.cookies.authToken); //get the user id from the token
-     await prisma.logs.create({
-    data: {
-        userId: (token as any).username, //username of the user from the token
-      homemaidId: homemaidRecord.id,
-      Status: 'إضافة عاملة جديدة بخاصية  الـAI',
-      Details: `تم إضافة العاملة  ${homemaidData.Name || 'غير محدد'} بنجاح. الجنسية: ${homemaidData.Nationality || 'غير محدد'}, المكتب: ${homemaidRecord.officeName || 'غير محدد'} بخاصية  الـAI`,
-      reason: 'إضافة عاملة جديدة من خلال صفحة إضافة عاملة بخاصية  الـAI من خلال ملف PDF',
-    },
-  }); 
-} catch (error) {
-  console.error('Error saving logs:', error);
-}
+    try {
+      const targetGenderMode: 'female' | 'male' =
+        String(createData.gender || '').toLowerCase() === 'male' ? 'male' : 'female';
+      await normalizeWorkerDisplayOrder(targetGenderMode, targetContractType);
+    } catch (orderErr) {
+      console.error('Error normalizing worker displayOrder after AI save:', orderErr);
+    }
+
+    // توثيق من قام بإضافة العاملة وتوقيت الإضافة في سجل الأنشطة
+    try {
+      const authHeader = req.headers.authorization;
+      const rawToken =
+        req.cookies?.authToken ||
+        (authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null);
+
+      let creatorUsername = 'غير محدد';
+      if (rawToken) {
+        const decoded: any = jwtDecode(rawToken);
+        if (decoded?.username) {
+          creatorUsername = String(decoded.username);
+        } else if (decoded?.id) {
+          const dbUser = await prisma.user.findUnique({
+            where: { id: Number(decoded.id) },
+            select: { username: true },
+          });
+          if (dbUser?.username) creatorUsername = dbUser.username;
+        }
+      }
+
+      await prisma.logs.create({
+        data: {
+          userId: creatorUsername,
+          homemaidId: homemaidRecord.id,
+          Status: 'إضافة عاملة بالذكاء الاصطناعي',
+          Details: `تمت إضافة العاملة ${homemaidData.Name || 'غير محدد'} بالذكاء الاصطناعي (الجنسية: ${homemaidData.Nationalitycopy || homemaidData.Nationality || 'غير محدد'}، المكتب: ${homemaidRecord.officeName || 'غير محدد'})`,
+          reason: 'إضافة عاملة جديدة بالذكاء الاصطناعي من ملف السيرة الذاتية',
+        },
+      });
+    } catch (error) {
+      console.error('Error saving creation log:', error);
+    }
     res.status(200).json({
       success: true,
       homemaidId: homemaidRecord.id,

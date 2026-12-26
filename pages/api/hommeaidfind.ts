@@ -74,53 +74,158 @@ async function logToSystemLogs(
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method === 'GET') {
     try {
-      const { id } = req.query;
+      const { id, lite } = req.query;
 
       if (!id) {
         return res.status(400).json({ error: 'Worker ID is required' });
       }
 
+      const workerId = parseInt(id as string, 10);
+      if (isNaN(workerId)) {
+        return res.status(400).json({ error: 'Invalid Worker ID' });
+      }
+
+      if (lite === '1') {
+        const worker = await prisma.homemaid.findUnique({
+          where: { id: workerId },
+          include: {
+            office: true,
+            profession: true,
+          },
+        });
+        if (!worker) {
+          return res.status(404).json({ error: 'Worker not found' });
+        }
+        return res.status(200).json(worker);
+      }
+
       const worker = await prisma.homemaid.findUnique({
-        where: {
-          id: parseInt(id as string)
-        },
+        where: { id: workerId },
         include: {
           inHouse: {
             select: {
+              id: true,
               Reason: true,
               Details: true,
+              houseentrydate: true,
               deparatureHousingDate: true,
               deportationData: true,
               medicalDepartureData: true,
-            }
+            },
           },
           office: true,
           profession: true,
-          logs: {
+          NewOrder: {
             include: {
-              user: {
+              client: { select: { id: true, fullname: true, phonenumber: true } },
+              arrivals: {
                 select: {
-                  username: true,
+                  InternalmusanedContract: true,
+                  DateOfApplication: true,
+                  visaIssuanceDate: true,
+                  DeliveryDate: true,
                 },
               },
             },
-            orderBy: {
-              createdAt: 'desc',
+          },
+          transferSponsorShips: {
+            include: {
+              NewClient: { select: { id: true, fullname: true } },
+              OldClient: { select: { id: true, fullname: true } },
             },
           },
-          NewOrder: {
+          workerEscapes: {
             include: {
-              arrivals: true
-            }
-          }
-        }
+              client: { select: { id: true, fullname: true } },
+            },
+          },
+        },
       });
 
       if (!worker) {
         return res.status(404).json({ error: 'Worker not found' });
       }
-// worker.inHouse[0].Reason
-      return res.status(200).json(worker);
+
+      // Fetch logs in a separate query to avoid Prisma 5.16.1 query-engine panic
+      let workerLogs: any[] = [];
+      try {
+        workerLogs = await prisma.logs.findMany({
+          where: { homemaidId: workerId },
+          include: {
+            user: {
+              select: {
+                username: true,
+              },
+            },
+          },
+          orderBy: {
+            createdAt: 'desc',
+          },
+        });
+      } catch (logsErr) {
+        console.warn('Error fetching worker logs:', logsErr);
+      }
+
+      // Permission-gated external office financial records for this worker
+      let canViewFinancials = false;
+      let officeFinancialFees: any[] = [];
+      try {
+        const userInfo = getUserFromCookies(req);
+        if (userInfo.numericUserId) {
+          const usr = await prisma.user.findUnique({
+            where: { id: Number(userInfo.numericUserId) },
+            include: { role: true },
+          });
+          const perms = (usr?.role?.permissions as any) || {};
+          const roleName = String(usr?.role?.name || '').toLowerCase();
+          canViewFinancials =
+            Boolean(usr?.admin) ||
+            roleName === 'owner' ||
+            roleName === 'مالك' ||
+            Boolean(perms?.['المحاسبة']?.['عرض']) ||
+            Boolean(perms?.['المراجعة المحاسبية']?.['عرض']) ||
+            Boolean(perms?.['إدارة المكاتب الخارجية']?.['عرض']);
+
+          if (canViewFinancials) {
+            const orderIds = (worker.NewOrder || []).map((o: any) => Number(o.id)).filter((n: number) => n > 0);
+            if (orderIds.length > 0) {
+              const placeholders = orderIds.map(() => '?').join(',');
+              officeFinancialFees = await (prisma as any).$queryRawUnsafe(
+                `SELECT id, date, contractNumber, clientName, payment, description, credit, debit, isJournalPosted, daftraJournalId, orderId
+                 FROM foreignOfficeFinancial
+                 WHERE orderId IN (${placeholders})
+                 ORDER BY id DESC`,
+                ...orderIds
+              );
+            } else if (worker.Passportnumber) {
+              officeFinancialFees = await (prisma as any).$queryRawUnsafe(
+                `SELECT id, date, contractNumber, clientName, payment, description, credit, debit, isJournalPosted, daftraJournalId, orderId
+                 FROM foreignOfficeFinancial
+                 WHERE maidPassport = ?
+                 ORDER BY id DESC
+                 LIMIT 20`,
+                worker.Passportnumber
+              );
+            }
+          }
+        }
+      } catch (finErr) {
+        console.warn('Worker 360 financial lookup warning:', finErr);
+      }
+
+      const sortedOrders = [...(worker.NewOrder || [])].sort((a: any, b: any) => b.id - a.id);
+      const sortedEscapes = [...(worker.workerEscapes || [])].sort(
+        (a: any, b: any) => new Date(b.escapeDate).getTime() - new Date(a.escapeDate).getTime()
+      );
+
+      return res.status(200).json({
+        ...worker,
+        NewOrder: sortedOrders,
+        workerEscapes: sortedEscapes,
+        logs: workerLogs,
+        canViewFinancials,
+        officeFinancialFees,
+      });
     } catch (error) {
       console.error('Error fetching worker:', error);
       return res.status(500).json({ error: 'Internal server error' });
@@ -481,6 +586,115 @@ console.log(updateData);
       return res.status(200).json(updatedWorker);
     } catch (error) {
       console.error('Error updating worker:', error);
+      return res.status(500).json({ error: 'Internal server error' });
+    }
+  } else if (req.method === 'PATCH') {
+    // Sticky Notes handler (mirrors track_order sticky notes: max 2 notes, max 180 chars, stored in homemaid.notes)
+    try {
+      const { id } = req.query;
+      const { section, action, text, noteId } = req.body || {};
+      if (!id || section !== 'stickyNote') {
+        return res.status(400).json({ error: 'Invalid request' });
+      }
+
+      const workerId = parseInt(id as string, 10);
+      const worker = await prisma.homemaid.findUnique({
+        where: { id: workerId },
+        select: { id: true, Name: true, notes: true },
+      });
+      if (!worker) {
+        return res.status(404).json({ error: 'Worker not found' });
+      }
+
+      // Parse existing sticky notes (backwards compatible with legacy plain text notes)
+      let currentNotes: Array<{ id: string; text: string; user: string; createdAt: string }> = [];
+      if (worker.notes && worker.notes.trim()) {
+        try {
+          const parsed = JSON.parse(worker.notes);
+          if (Array.isArray(parsed)) {
+            currentNotes = parsed.filter((n: any) => n && typeof n.text === 'string');
+          } else {
+            currentNotes = [{ id: 'legacy_1', text: worker.notes.trim(), user: 'النظام', createdAt: new Date().toISOString() }];
+          }
+        } catch {
+          currentNotes = [{ id: 'legacy_1', text: worker.notes.trim(), user: 'النظام', createdAt: new Date().toISOString() }];
+        }
+      }
+
+      const userInfo = getUserFromCookies(req);
+      let logStatus = '';
+      let logDetails = '';
+
+      if (action === 'add') {
+        const trimmed = String(text || '').trim();
+        if (!trimmed) return res.status(400).json({ error: 'يرجى كتابة نص الملاحظة' });
+        if (trimmed.length > 180) return res.status(400).json({ error: 'يجب ألا يتجاوز نص الملاحظة 180 حرفاً' });
+        if (currentNotes.length >= 2) {
+          return res.status(400).json({ error: 'الحد الأقصى للملاحظات اللاصقة هو ملاحظتان فقط' });
+        }
+        const newNote = {
+          id: `sn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          text: trimmed,
+          user: userInfo.username || 'موظف',
+          createdAt: new Date().toISOString(),
+        };
+        currentNotes = [...currentNotes, newNote];
+        logStatus = 'إضافة ملاحظة لاصقة';
+        logDetails = `تمت إضافة ملاحظة لاصقة: "${trimmed}" | بواسطة: ${userInfo.username}`;
+      } else if (action === 'delete') {
+        const target = currentNotes.find((n) => n.id === noteId);
+        currentNotes = currentNotes.filter((n) => n.id !== noteId);
+        logStatus = 'حذف ملاحظة لاصقة';
+        logDetails = `تم حذف ملاحظة لاصقة${target ? `: "${target.text}"` : ''} | بواسطة: ${userInfo.username}`;
+      } else {
+        return res.status(400).json({ error: 'Invalid stickyNote action' });
+      }
+
+      const serialized = currentNotes.length > 0 ? JSON.stringify(currentNotes) : null;
+      try {
+        await prisma.homemaid.update({
+          where: { id: workerId },
+          data: { notes: serialized },
+        });
+      } catch (updateErr: any) {
+        if (updateErr?.code === 'P2000') {
+          // Auto-upgrade legacy VARCHAR(255) column to TEXT safely on first long sticky note
+          await (prisma as any).$executeRawUnsafe(
+            'ALTER TABLE homemaid MODIFY COLUMN notes TEXT NULL'
+          );
+          await prisma.homemaid.update({
+            where: { id: workerId },
+            data: { notes: serialized },
+          });
+        } else {
+          throw updateErr;
+        }
+      }
+
+      try {
+        await prisma.logs.create({
+          data: {
+            Status: logStatus,
+            Details: logDetails,
+            homemaidId: workerId,
+            userId: userInfo.userId,
+          },
+        });
+        if (userInfo.numericUserId) {
+          await logToSystemLogs(
+            userInfo.numericUserId,
+            action === 'add' ? 'إضافة' : 'حذف',
+            `${logStatus} على ملف ${worker.Name || `#${workerId}`}`,
+            'عاملة منزلية',
+            workerId,
+            '/admin/homemaidinfo'
+          );
+        }
+      } catch {}
+
+      return res.status(200).json({ success: true, stickyNotes: currentNotes });
+    } catch (error) {
+      console.error('Error handling sticky note:', error);
       return res.status(500).json({ error: 'Internal server error' });
     }
   } else {

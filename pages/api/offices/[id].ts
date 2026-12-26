@@ -54,14 +54,50 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const item = await prisma.offices.findUnique({ where: { id: Number(id) } });
       if (!item) return res.status(404).json({ success: false, message: 'Office not found' });
 
+      const oldOfficeName = item.office;
+      const newOfficeName = name !== undefined ? String(name).trim() : undefined;
+
       const updatedOffice = await prisma.offices.update({
         where: { id: Number(id) },
         data: {
-          office: name !== undefined ? name : undefined,
+          office: newOfficeName !== undefined ? newOfficeName : undefined,
           Country: country !== undefined ? country : undefined,
           phoneNumber: phoneNumber !== undefined ? phoneNumber : undefined,
         }
       });
+
+      // تحديث اسم المكتب تلقائياً في جداول العمالة والربط المرتبطة باسم المكتب لمنع فقدان الربط
+      if (oldOfficeName && newOfficeName && oldOfficeName !== newOfficeName) {
+        try {
+          await prisma.homemaid.updateMany({
+            where: { officeName: oldOfficeName },
+            data: { officeName: newOfficeName },
+          });
+        } catch (cascadeErr) {
+          console.error('Error cascading officeName to homemaid:', cascadeErr);
+        }
+        try {
+          await (prisma as any).$executeRawUnsafe(
+            'UPDATE OfficeSlaRule SET officeName = ? WHERE officeName = ?',
+            newOfficeName,
+            oldOfficeName
+          );
+        } catch {}
+        try {
+          await (prisma as any).$executeRawUnsafe(
+            'UPDATE OfficeCustomTimeline SET officeName = ? WHERE officeName = ?',
+            newOfficeName,
+            oldOfficeName
+          );
+        } catch {}
+        try {
+          await (prisma as any).$executeRawUnsafe(
+            'UPDATE ForeignOfficeSettlement SET officeName = ? WHERE officeName = ?',
+            newOfficeName,
+            oldOfficeName
+          );
+        } catch {}
+      }
 
       await prisma.systemUserLogs.create({
         data: {

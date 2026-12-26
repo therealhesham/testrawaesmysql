@@ -9,7 +9,7 @@ export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse
 ) {
-  const { SponsorName, PassportNumber, Name, OrderId, age, page, perPage, contractType, sortBy, sortOrder, isReservedFilter, Country, office, phone, maritalstatus, isApprovedFilter, professionGender, professionId, genderMode } = req.query;
+  const { SponsorName, PassportNumber, Name, OrderId, age, page, perPage, contractType, sortBy, sortOrder, isReservedFilter, Country, office, phone, maritalstatus, isApprovedFilter, professionGender, professionId, genderMode, religionFilter, passportFilter, contractCategory, orderStage } = req.query;
   const isAll = String(perPage || '').toLowerCase() === 'all';
   const pageSize = isAll ? 50000 : (parseInt(perPage as string, 10) || 10);
   const pageNumber = isAll ? 1 : (parseInt(page as string, 10) || 1);
@@ -37,17 +37,43 @@ export default async function handler(
       equals: Number(OrderId),
     };
   }
-  const searchTerm = (Name || SponsorName) as string;
+  const searchTerm = ((Name || SponsorName) as string || '').trim();
   if (searchTerm) {
+    const lowerSearch = searchTerm.toLowerCase();
+    const numericId = /^\d+$/.test(searchTerm) ? parseInt(searchTerm, 10) : null;
     if (!PassportNumber) {
-      filters.OR = [
-        { Name: { contains: searchTerm.toLowerCase() } },
-        { Passportnumber: { contains: searchTerm } }
+      const orClauses: any[] = [
+        { Name: { startsWith: lowerSearch } },
+        { Name: { contains: ` ${lowerSearch}` } },
+        { Passportnumber: { contains: searchTerm } },
       ];
+      if (numericId !== null) {
+        orClauses.push({ id: numericId });
+      }
+      if (isReservedFilter === 'reserved') {
+        const orderOr: any[] = [
+          { ClientName: { contains: searchTerm } },
+          { client: { fullname: { contains: searchTerm } } },
+          { arrivals: { some: { InternalmusanedContract: { contains: searchTerm } } } },
+        ];
+        if (numericId !== null) {
+          orderOr.push({ id: numericId });
+        }
+        orClauses.push({
+          NewOrder: {
+            some: {
+              bookingstatus: { notIn: ['cancelled', 'rejected'] },
+              OR: orderOr,
+            },
+          },
+        });
+      }
+      filters.OR = orClauses;
     } else {
-      filters.Name = {
-        contains: searchTerm.toLowerCase(),
-      };
+      filters.OR = [
+        { Name: { startsWith: lowerSearch } },
+        { Name: { contains: ` ${lowerSearch}` } },
+      ];
     }
   }
   if (PassportNumber) {
@@ -65,11 +91,29 @@ export default async function handler(
       contains: maritalstatus as string,
     };
   }
-  if (Country || office) {
-    filters.office = {
-      ...(Country && { Country: { contains: Country as string } }),
-      ...(office && { office: { contains: office as string } })
-    };
+  if (Country) {
+    const existingAnd = Array.isArray(filters.AND) ? filters.AND : [];
+    filters.AND = [
+      ...existingAnd,
+      {
+        OR: [
+          { office: { Country: { contains: Country as string } } },
+          { Nationalitycopy: { contains: Country as string } },
+        ],
+      },
+    ];
+  }
+  if (office) {
+    const existingAnd = Array.isArray(filters.AND) ? filters.AND : [];
+    filters.AND = [
+      ...existingAnd,
+      {
+        OR: [
+          { office: { office: { contains: office as string } } },
+          { officeName: { contains: office as string } },
+        ],
+      },
+    ];
   }
   if (age) {
   const ageNum = parseInt(age as string, 10);
@@ -189,6 +233,131 @@ export default async function handler(
     filters.professionId = parseInt(professionIdVal, 10);
   }
 
+  // Passport expiry review filter: expired or expiring within 6 months (180 days — Musaned rule)
+  // Excludes workers who already have an active order/contract (isReserved)
+  const sixMonthsFromNow = new Date();
+  sixMonthsFromNow.setDate(sixMonthsFromNow.getDate() + 180);
+  const passportReviewCondition = {
+    AND: [
+      { PassportEnd: { not: null } },
+      { PassportEnd: { lte: sixMonthsFromNow } },
+      {
+        NOT: {
+          NewOrder: {
+            some: {
+              bookingstatus: { notIn: ['cancelled', 'rejected'] },
+            },
+          },
+        },
+      },
+    ],
+  };
+
+  if (passportFilter === 'needs_review') {
+    const existingAnd = Array.isArray(filters.AND) ? filters.AND : [];
+    filters.AND = [...existingAnd, passportReviewCondition];
+  }
+
+  // Religion filter: muslim vs non_muslim
+  const relVal = typeof religionFilter === 'string' ? religionFilter.toLowerCase() : '';
+  if (relVal === 'muslim') {
+    const existingAnd = Array.isArray(filters.AND) ? filters.AND : [];
+    filters.AND = [
+      ...existingAnd,
+      {
+        AND: [
+          {
+            OR: [
+              { Religion: { contains: 'مسلم' } },
+              { Religion: { contains: 'إسلام' } },
+              { Religion: { contains: 'اسلام' } },
+              { Religion: { contains: 'muslim' } },
+              { Religion: { contains: 'Muslim' } },
+              { Religion: { contains: 'islam' } },
+              { Religion: { contains: 'Islam' } },
+            ],
+          },
+          {
+            NOT: {
+              OR: [
+                { Religion: { contains: 'غير مسلم' } },
+                { Religion: { contains: 'غير مسل' } },
+                { Religion: { contains: 'non-muslim' } },
+                { Religion: { contains: 'Non-Muslim' } },
+                { Religion: { contains: 'non muslim' } },
+                { Religion: { contains: 'Non Muslim' } },
+              ],
+            },
+          },
+        ],
+      },
+    ];
+  } else if (relVal === 'non_muslim') {
+    const existingAnd = Array.isArray(filters.AND) ? filters.AND : [];
+    filters.AND = [
+      ...existingAnd,
+      {
+        AND: [
+          { Religion: { not: null } },
+          { Religion: { not: '' } },
+          {
+            OR: [
+              { Religion: { contains: 'غير مسلم' } },
+              { Religion: { contains: 'غير مسل' } },
+              { Religion: { contains: 'non-muslim' } },
+              { Religion: { contains: 'Non-Muslim' } },
+              { Religion: { contains: 'non muslim' } },
+              { Religion: { contains: 'Non Muslim' } },
+              { Religion: { contains: 'مسيح' } },
+              { Religion: { contains: 'Christian' } },
+              { Religion: { contains: 'christian' } },
+              {
+                NOT: {
+                  OR: [
+                    { Religion: { contains: 'مسلم' } },
+                    { Religion: { contains: 'إسلام' } },
+                    { Religion: { contains: 'اسلام' } },
+                    { Religion: { contains: 'muslim' } },
+                    { Religion: { contains: 'Muslim' } },
+                    { Religion: { contains: 'islam' } },
+                    { Religion: { contains: 'Islam' } },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ];
+  }
+
+  // Reserved-tab specific filters: contractCategory (workerFeeCategory) & orderStage (bookingstatus)
+  const contractCatVal = typeof contractCategory === 'string' ? contractCategory.trim() : '';
+  const orderStageVal = typeof orderStage === 'string' ? orderStage.trim() : '';
+  if (contractCatVal || orderStageVal) {
+    const activeOrderFilter: any = {
+      bookingstatus: { notIn: ['cancelled', 'rejected'] },
+    };
+    if (contractCatVal === 'unspecified') {
+      activeOrderFilter.OR = [{ workerFeeCategory: null }, { workerFeeCategory: '' }];
+    } else if (contractCatVal) {
+      activeOrderFilter.workerFeeCategory = contractCatVal;
+    }
+    if (orderStageVal === 'active_in_progress') {
+      activeOrderFilter.bookingstatus = {
+        notIn: ['cancelled', 'rejected', 'delivered', 'received', 'completed'],
+      };
+    } else if (orderStageVal === 'delivered_completed') {
+      activeOrderFilter.bookingstatus = {
+        in: ['delivered', 'received', 'completed'],
+      };
+    } else if (orderStageVal) {
+      activeOrderFilter.bookingstatus = orderStageVal;
+    }
+    const existingAnd = Array.isArray(filters.AND) ? filters.AND : [];
+    filters.AND = [...existingAnd, { NewOrder: { some: activeOrderFilter } }];
+  }
+
   // Build orderBy object based on sortBy and sortOrder
   let orderBy: any = [{ displayOrder: "desc" }, { id: "desc" }]; // Default sorting
   
@@ -246,6 +415,7 @@ export default async function handler(
       reservedStatusCount,
       tier1OrderedIds,
       notApprovedUnreservedStatusCount,
+      passportReviewStatusCount,
       homemaids,
     ] = await Promise.all([
       prisma.homemaid.count({ where: filters }),
@@ -277,8 +447,32 @@ export default async function handler(
           ],
         },
       }),
+      prisma.homemaid.count({
+        where: {
+          ...statusBaseFilters,
+          AND: [
+            ...(Array.isArray(statusBaseFilters.AND) ? statusBaseFilters.AND : []),
+            passportReviewCondition,
+          ],
+        },
+      }),
       prisma.homemaid.findMany({
-        include: {
+        select: {
+          id: true,
+          Name: true,
+          gender: true,
+          Religion: true,
+          Salary: true,
+          phone: true,
+          maritalstatus: true,
+          dateofbirth: true,
+          Passportnumber: true,
+          PassportStart: true,
+          PassportEnd: true,
+          displayOrder: true,
+          isApproved: true,
+          Picture: true,
+          createdAt: true,
           office: {
             select: {
               office: true,
@@ -291,11 +485,32 @@ export default async function handler(
               gender: true,
             },
           },
-          NewOrder: {
-            select: {
-              bookingstatus: true,
-            },
-          },
+          ...(isReservedFilter === 'available'
+            ? {}
+            : {
+                NewOrder: {
+                  where: {
+                    bookingstatus: { notIn: ['cancelled', 'rejected'] },
+                  },
+                  select: {
+                    id: true,
+                    bookingstatus: true,
+                    ClientName: true,
+                    workerFeeCategory: true,
+                    client: { select: { fullname: true } },
+                    ...(isReservedFilter === 'reserved'
+                      ? {
+                          arrivals: {
+                            select: { InternalmusanedContract: true },
+                            take: 1,
+                          },
+                        }
+                      : {}),
+                  },
+                  orderBy: { id: 'desc' },
+                  take: 1,
+                },
+              }),
         },
         where: filters,
         orderBy: orderBy,
@@ -327,23 +542,72 @@ export default async function handler(
       return null;
     };
 
+    const BOOKING_STATUS_AR: Record<string, string> = {
+      new_order: 'طلب جديد',
+      pending_office_link: 'بانتظار الربط مع إدارة المكاتب',
+      office_linked: 'تم الربط مع إدارة المكاتب',
+      office_link_approved: 'تمت موافقة ربط المكتب',
+      pending_external_office: 'بانتظار موافقة المكتب الخارجي',
+      external_office_approved: 'موافقة المكتب الخارجي',
+      pending_medical_check: 'بانتظار الفحص الطبي',
+      medical_check_passed: 'اجتاز الفحص الطبي',
+      pending_foreign_labor: 'بانتظار وزارة العمل الأجنبية',
+      foreign_labor_approved: 'موافقة وزارة العمل الأجنبية',
+      pending_agency_payment: 'بانتظار دفع الوكالة',
+      agency_paid: 'تم دفع الوكالة',
+      pending_embassy: 'بانتظار السفارة السعودية',
+      embassy_approved: 'موافقة السفارة السعودية',
+      pending_visa: 'بانتظار إصدار التأشيرة',
+      visa_issued: 'تم إصدار التأشيرة',
+      pending_travel_permit: 'بانتظار تصريح السفر',
+      travel_permit_issued: 'تم إصدار تصريح السفر',
+      ticket_uploaded: 'تم رفع التذكرة',
+      delivered: 'تم الاستلام',
+      received: 'تم الاستلام',
+      completed: 'مكتمل',
+      in_progress: 'تحت الإجراء',
+    };
+
     // Map the data to match the frontend's expected field names
-    const formattedData = homemaids.map((homemaid) => {
+    const formattedData = homemaids.map((homemaid: any) => {
       const pictureUrl = extractImageUrl(homemaid.Picture);
 
       // Check reservation status (محجوزة = has order not cancelled/rejected, متاحة = no orders or all cancelled)
       let isReserved = false;
+      let activeOrder: {
+        id: number;
+        contractNumber: string;
+        clientName: string;
+        bookingstatus: string;
+        stageLabel: string;
+        workerFeeCategory: string | null;
+      } | null = null;
+
       if (homemaid.NewOrder && homemaid.NewOrder.length > 0) {
-        isReserved = homemaid.NewOrder.some((order: any) => {
+        const activeOrd: any = homemaid.NewOrder.find((order: any) => {
           const status = order.bookingstatus?.toLowerCase?.() || '';
           return status !== 'cancelled' && status !== 'rejected';
         });
+        if (activeOrd) {
+          isReserved = true;
+          const rawStatus = String(activeOrd.bookingstatus || '').toLowerCase();
+          activeOrder = {
+            id: activeOrd.id,
+            contractNumber: activeOrd.arrivals?.[0]?.InternalmusanedContract?.trim() || '',
+            clientName: activeOrd.client?.fullname || activeOrd.ClientName || 'غير محدد',
+            bookingstatus: activeOrd.bookingstatus || '',
+            stageLabel: BOOKING_STATUS_AR[rawStatus] || activeOrd.bookingstatus || 'تحت الإجراء',
+            workerFeeCategory: activeOrd.workerFeeCategory || null,
+          };
+        }
       }
       
       return {
         id: homemaid.id,
         Name: homemaid.Name || "",
         gender: homemaid.gender || null,
+        Religion: homemaid.Religion || "",
+        Salary: homemaid.Salary || "",
         homemaidId: homemaid.id, // Added to match frontend navigation
         phone: homemaid.phone || "",
         maritalstatus: homemaid.maritalstatus || "",
@@ -355,6 +619,7 @@ export default async function handler(
         displayRank: tier1RankMap.get(homemaid.id) ?? null,
         isApproved: homemaid.isApproved || false,
         isReserved,
+        activeOrder,
         Picture: pictureUrl,
         createdAt: homemaid.createdAt,
         office: homemaid.office
@@ -408,6 +673,7 @@ try {
         available: availableStatusCount,
         reserved: reservedStatusCount,
         notApproved: notApprovedStatusCount,
+        passportReview: passportReviewStatusCount,
       },
     });
   } catch (error) {

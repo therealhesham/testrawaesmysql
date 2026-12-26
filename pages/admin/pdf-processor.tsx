@@ -1,8 +1,25 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import Head from 'next/head';
+import { useRouter } from 'next/router';
 import Layout from 'example/containers/Layout';
 import AutomaticPreview from '../../components/AutomaticPreview';
 import { useToast } from '../../components/GlobalToast';
+import { getCountryFlagUrl } from 'lib/flagHelper';
+import { cleanArabicLabel, formatCleanSalary, printWorkerCvPdf } from 'lib/workerCvPdf';
+import {
+  ArrowRight,
+  Upload,
+  FileText,
+  Image as ImageIcon,
+  CheckCircle2,
+  AlertCircle,
+  RotateCcw,
+  Edit3,
+  X,
+  Check,
+  Save,
+  ChevronDown,
+} from 'lucide-react';
 
 interface ExtractedData {
   jsonResponse: Record<string, string>;
@@ -13,6 +30,54 @@ interface ProcessingResult {
   geminiData: ExtractedData;
   errors?: string[];
 }
+
+const PHONE_COUNTRY_PREFIXES: Array<{
+  dial: string;
+  country: string;
+  label: string;
+  aliases: string[];
+}> = [
+  { dial: '+254', country: 'Kenya', label: 'كينيا (+254)', aliases: ['kenya', 'كينيا'] },
+  { dial: '+251', country: 'Ethiopia', label: 'إثيوبيا (+251)', aliases: ['ethiopia', 'إثيوبيا', 'اثيوبيا'] },
+  { dial: '+256', country: 'Uganda', label: 'أوغندا (+256)', aliases: ['uganda', 'أوغندا', 'اوغندا'] },
+  { dial: '+63', country: 'Philippines', label: 'الفلبين (+63)', aliases: ['philippines', 'الفلبين', 'فلبين'] },
+  { dial: '+880', country: 'Bangladesh', label: 'بنجلاديش (+880)', aliases: ['bangladesh', 'بنجلاديش', 'بنغلاديش'] },
+  { dial: '+91', country: 'India', label: 'الهند (+91)', aliases: ['india', 'الهند'] },
+  { dial: '+92', country: 'Pakistan', label: 'باكستان (+92)', aliases: ['pakistan', 'باكستان'] },
+  { dial: '+94', country: 'Sri Lanka', label: 'سريلانكا (+94)', aliases: ['sri lanka', 'srilanka', 'سريلانكا', 'سيريلانكا'] },
+  { dial: '+62', country: 'Indonesia', label: 'إندونيسيا (+62)', aliases: ['indonesia', 'إندونيسيا', 'اندونيسيا'] },
+  { dial: '+977', country: 'Nepal', label: 'نيبال (+977)', aliases: ['nepal', 'نيبال'] },
+  { dial: '+257', country: 'Burundi', label: 'بوروندي (+257)', aliases: ['burundi', 'بوروندي'] },
+  { dial: '+255', country: 'Tanzania', label: 'تنزانيا (+255)', aliases: ['tanzania', 'تنزانيا'] },
+  { dial: '+249', country: 'Sudan', label: 'السودان (+249)', aliases: ['sudan', 'السودان'] },
+  { dial: '+20', country: 'Egypt', label: 'مصر (+20)', aliases: ['egypt', 'مصر'] },
+  { dial: '+212', country: 'Morocco', label: 'المغرب (+212)', aliases: ['morocco', 'المغرب'] },
+  { dial: '+967', country: 'Yemen', label: 'اليمن (+967)', aliases: ['yemen', 'اليمن'] },
+  { dial: '+233', country: 'Ghana', label: 'غانا (+233)', aliases: ['ghana', 'غانا'] },
+  { dial: '+234', country: 'Nigeria', label: 'نيجيريا (+234)', aliases: ['nigeria', 'نيجيريا'] },
+  { dial: '+232', country: 'Sierra Leone', label: 'سيراليون (+232)', aliases: ['sierra leone', 'سيراليون'] },
+  { dial: '+261', country: 'Madagascar', label: 'مدغشقر (+261)', aliases: ['madagascar', 'مدغشقر'] },
+  { dial: '+84', country: 'Vietnam', label: 'فيتنام (+84)', aliases: ['vietnam', 'فيتنام'] },
+  { dial: '+966', country: 'Saudi Arabia', label: 'السعودية (+966)', aliases: ['saudi', 'السعودية'] },
+];
+
+const findDialEntryByNationality = (nationality?: string | null) => {
+  if (!nationality) return null;
+  const low = String(nationality).toLowerCase().trim();
+  return (
+    PHONE_COUNTRY_PREFIXES.find((p) =>
+      p.aliases.some((a) => low.includes(a))
+    ) || null
+  );
+};
+
+const findDialEntryByPhone = (rawPhone?: string | null) => {
+  if (!rawPhone) return null;
+  const cleaned = String(rawPhone).trim().replace(/^00/, '+');
+  // Sort longest dial code first so +966 matches before +96
+  const sorted = [...PHONE_COUNTRY_PREFIXES].sort((a, b) => b.dial.length - a.dial.length);
+  return sorted.find((p) => cleaned.startsWith(p.dial)) || null;
+};
 
 // Ensure all image URLs are HTTPS to avoid mixed-content issues when the app
 // is served over HTTPS (e.g. https://wasl.rawaes.com)
@@ -180,6 +245,237 @@ const educationOptions = [
   "University level - جامعي"
 ];
 
+const normalizeReligionValue = (raw: any): string => {
+  if (!raw) return '';
+  const str = String(raw).trim();
+  const low = str.toLowerCase();
+  if (!str || low === 'null' || low === 'undefined') return '';
+  if (isValueInOptions(str, religionOptions)) return str;
+  if (
+    /non[-\s]?muslim|غير\s*مسلم|catholic|christian|protestant|orthodox|hindu|buddhist|born\s*again|iglesia|adventist|evangelical|baptist|methodist|pentecostal|jehovah|sikh|مسيح|كاثوليك|أرثوذكس|ارثوذكس|هندوس|بوذي/.test(
+      low
+    )
+  ) {
+    return 'Non-Muslim - غير مسلم';
+  }
+  if (/islam|muslim|sunni|shia|مسلم|إسلام|اسلام/.test(low)) {
+    return 'Islam - الإسلام';
+  }
+  return '';
+};
+
+const normalizeEducationValue = (raw: any): string => {
+  if (!raw) return '';
+  const str = String(raw).trim();
+  const low = str.toLowerCase();
+  if (!str || low === 'null' || low === 'undefined') return '';
+  if (isValueInOptions(str, educationOptions)) return str;
+  if (/high\s*school|highschool|secondary|ثانوي|ثانوية/.test(low)) {
+    return 'High school - ثانوي';
+  }
+  if (/diploma|vocational|technical|دبلوم|معهد/.test(low)) {
+    return 'Diploma - دبلوم';
+  }
+  if (/university|college|bachelor|degree|master|phd|جامع|بكالوريوس|ليسانس/.test(low)) {
+    return 'University level - جامعي';
+  }
+  if (/primary|elementary|middle\s*school|intermediate|ابتدائي|متوسط|إعدادي|اعدادي/.test(low)) {
+    return 'Primary school - ابتدائي';
+  }
+  if (/illiterate|uneducated|غير\s*متعلم|أمي|امي/.test(low)) {
+    return 'Illiterate - غير متعلم';
+  }
+  if (/literate|read\s*and\s*write|القراءة\s*والكتابة/.test(low)) {
+    return 'Literate - القراءة والكتابة';
+  }
+  return '';
+};
+
+const normalizeHeightToCm = (raw: any): string => {
+  if (raw === null || raw === undefined) return '';
+  const str = String(raw).trim();
+  if (!str || str.toLowerCase() === 'null' || str.toLowerCase() === 'undefined') return '';
+
+  // Normalize curly quotes/primes to straight quotes
+  const norm = str.replace(/[’‘′`]/g, "'").replace(/[”“″]/g, '"').replace(/''/g, '"').trim();
+
+  // Pattern 1: 5'0", 5'4, 5' 2", 5ft 2in, 5 ft 0 in
+  const ftInMatch = norm.match(/(\d+(?:\.\d+)?)\s*(?:'|ft\.?|feet|foot)\s*(\d+(?:\.\d+)?)?\s*(?:"|in\.?|inch|inches)?/i);
+  if (ftInMatch) {
+    const feet = parseFloat(ftInMatch[1]);
+    const inches = ftInMatch[2] ? parseFloat(ftInMatch[2]) : 0;
+    if (feet >= 3 && feet <= 8 && inches >= 0 && inches < 12) {
+      return String(Math.round(feet * 30.48 + inches * 2.54));
+    }
+  }
+
+  // Pattern 2: meters like 1.65 m or 1.65
+  const mMatch = norm.match(/^(\d\.\d{1,2})\s*(?:m|meter|meters|متر)?$/i);
+  if (mMatch) {
+    const meters = parseFloat(mMatch[1]);
+    if (meters >= 1.2 && meters <= 2.3) {
+      return String(Math.round(meters * 100));
+    }
+  }
+
+  // Pattern 3: centimeters with unit like 165 cm / 165 سم
+  const cmMatch = norm.match(/(\d{2,3}(?:\.\d+)?)\s*(?:cm|سم|centimeters?)?/i);
+  if (cmMatch) {
+    const val = Math.round(parseFloat(cmMatch[1]));
+    if (val >= 100 && val <= 230) {
+      return String(val);
+    }
+  }
+
+  return str;
+};
+
+const normalizeWeightToKg = (raw: any): string => {
+  if (raw === null || raw === undefined) return '';
+  const str = String(raw).trim();
+  if (!str || str.toLowerCase() === 'null' || str.toLowerCase() === 'undefined') return '';
+  const low = str.toLowerCase();
+
+  const numMatch = low.match(/(\d+(?:\.\d+)?)/);
+  if (!numMatch) return str;
+  const num = parseFloat(numMatch[1]);
+  if (isNaN(num) || num <= 0) return str;
+
+  if (/lbs?|pounds?|رطل/.test(low)) {
+    return String(Math.round(num * 0.453592));
+  }
+  return String(Math.round(num));
+};
+
+const matchProfessionBilingual = (
+  raw: any,
+  professionsList: Array<{ id: number; name: string }>
+): { id: number; name: string } | null => {
+  if (!raw || !professionsList || professionsList.length === 0) return null;
+  const low = String(raw).toLowerCase().trim();
+  if (!low || low === 'null' || low === 'undefined') return null;
+
+  // 1. Direct exact or contains match against DB profession names
+  const exact = professionsList.find((p) => p.name?.toLowerCase().trim() === low);
+  if (exact) return exact;
+
+  // 2. Bilingual English/Arabic synonym groups mapped to DB Arabic keywords
+  const synonymGroups: Array<{ pattern: RegExp; dbKeywords: string[] }> = [
+    {
+      pattern: /domestic\s*helper|house\s*maid|housemaid|house\s*helper|housekeeper|house\s*keeper|maid|domestic\s*worker|^dh$|عاملة\s*منزلية|خادمة|شغالة/i,
+      dbKeywords: ['عاملة منزلية', 'خادمة'],
+    },
+    {
+      pattern: /private\s*driver|family\s*driver|chauffeur|driver|سائق\s*خاص|سائق/i,
+      dbKeywords: ['سائق خاص', 'سائق'],
+    },
+    {
+      pattern: /nanny|baby\s*sitter|babysitter|child\s*care|childcare|مربية|حاضنة/i,
+      dbKeywords: ['مربية', 'حاضنة'],
+    },
+    {
+      pattern: /female\s*cook|cook|chef|طباخة|طباخ|طاهي/i,
+      dbKeywords: ['طباخة', 'طباخ'],
+    },
+    {
+      pattern: /nurse|care\s*giver|caregiver|elder\s*care|ممرضة|ممرض|رعاية/i,
+      dbKeywords: ['ممرضة', 'ممرض', 'رعاية'],
+    },
+    {
+      pattern: /cleaner|janitor|عامل\s*نظافة|عاملة\s*نظافة/i,
+      dbKeywords: ['عامل نظافة', 'عاملة نظافة', 'نظافة'],
+    },
+    {
+      pattern: /guard|watchman|security|حارس/i,
+      dbKeywords: ['حارس'],
+    },
+    {
+      pattern: /farmer|gardener|agriculture|مزارع|بستاني/i,
+      dbKeywords: ['مزارع', 'بستاني'],
+    },
+    {
+      pattern: /tailor|seamstress|خياطة|خياط/i,
+      dbKeywords: ['خياطة', 'خياط'],
+    },
+    {
+      pattern: /male\s*domestic|house\s*boy|houseboy|عامل\s*منزلي/i,
+      dbKeywords: ['عامل منزلي'],
+    },
+  ];
+
+  for (const group of synonymGroups) {
+    if (group.pattern.test(low)) {
+      for (const kw of group.dbKeywords) {
+        const hit = professionsList.find((p) => p.name?.toLowerCase().includes(kw.toLowerCase()));
+        if (hit) return hit;
+      }
+    }
+  }
+
+  return null;
+};
+
+const matchOfficeSmart = (
+  rawOffice: any,
+  candidateOffices: Array<{ id: number; office: string | null; Country: string | null }>
+): { id: number; office: string | null; Country: string | null } | null => {
+  if (!rawOffice || !candidateOffices || candidateOffices.length === 0) return null;
+  const cleanStr = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/&/g, ' and ')
+      .replace(/[.,\-_/()'"`]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const target = cleanStr(String(rawOffice));
+  if (!target) return null;
+
+  // 1. Exact cleaned match (ignores punctuation, dots, commas, & vs and)
+  const exact = candidateOffices.find((o) => o.office && cleanStr(o.office) === target);
+  if (exact) return exact;
+
+  // 2. Prefix / substring match (handles truncated DB names like "...Manpower S" vs "...Manpower Services Inc")
+  const sub = candidateOffices.find((o) => {
+    if (!o.office) return false;
+    const cand = cleanStr(o.office);
+    const minLen = Math.min(cand.length, target.length);
+    return minLen >= 6 && (cand.includes(target) || target.includes(cand));
+  });
+  if (sub) return sub;
+
+  // 3. Distinctive word overlap (>= 2 shared meaningful words & >= 55% overlap)
+  const stopWords = new Set(['inc', 'ltd', 'llc', 'co', 'corp', 'company', 'agency', 'manpower', 'recruitment', 'international', 'services', 'service', 'group', 'the', 'and', 'of', 'for', 'limited', 'est', 'office', 'مكتب', 'شركة', 'للاستقدام']);
+  const toTokens = (s: string) =>
+    cleanStr(s)
+      .split(' ')
+      .filter((w) => w.length >= 2 && !stopWords.has(w));
+
+  const targetTokens = toTokens(target);
+  if (targetTokens.length > 0) {
+    let best: { office: (typeof candidateOffices)[number]; score: number } | null = null;
+    for (const o of candidateOffices) {
+      if (!o.office) continue;
+      const candTokens = toTokens(o.office);
+      if (candTokens.length === 0) continue;
+      const candSet = new Set(candTokens);
+      let hits = 0;
+      for (const t of targetTokens) {
+        if (candSet.has(t) || candTokens.some((c) => c.startsWith(t) || t.startsWith(c))) {
+          hits++;
+        }
+      }
+      const ratio = hits / Math.min(targetTokens.length, candTokens.length);
+      if (hits >= 1 && ratio >= 0.6 && (!best || ratio > best.score)) {
+        best = { office: o, score: ratio };
+      }
+    }
+    if (best) return best.office;
+  }
+
+  return null;
+};
+
 // دالة للتحقق من وجود القيمة في قائمة الخيارات
 const isValueInOptions = (value: string, options: string[]): boolean => {
   if (!value || typeof value !== 'string') return false;
@@ -285,10 +581,14 @@ function buildEffectiveJsonResponse(jsonResponse: Record<string, string> | undef
 }
 
 export default function PDFProcessor() {
+  const router = useRouter();
   const { showToast } = useToast();
   const [file, setFile] = useState<File | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingResult, setProcessingResult] = useState<ProcessingResult | null>(null);
+  const [bgGeminiStatus, setBgGeminiStatus] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
+  const bgGeminiPromiseRef = useRef<Promise<boolean> | null>(null);
   const [selectedImages, setSelectedImages] = useState<string[]>([]);
   const [selectedProfileImage, setSelectedProfileImage] = useState<string>('');
   const [selectedFullImage, setSelectedFullImage] = useState<string>('');
@@ -296,12 +596,22 @@ export default function PDFProcessor() {
   const [isUploadingImages, setIsUploadingImages] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState('');
+  const [savedHomemaidId, setSavedHomemaidId] = useState<number | null>(null);
+  const [duplicatePassportWorker, setDuplicatePassportWorker] = useState<{
+    id: number;
+    name: string;
+    passport: string;
+    officeName?: string;
+  } | null>(null);
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
   const [currentStep, setCurrentStep] = useState<'upload' | 'select-images' | 'upload-images' | 'extract-data' | 'save'>('upload');
   const [currentModel, setCurrentModel] = useState('gemini-2.5-flash');
   const [isRetryingWithPro, setIsRetryingWithPro] = useState(false);
   const [editingField, setEditingField] = useState<{ key: string; value: string } | null>(null);
+  const [phoneDialCode, setPhoneDialCode] = useState<string>('+966');
+  const [phoneDialMenuOpen, setPhoneDialMenuOpen] = useState<boolean>(false);
+  const [natEditMenuOpen, setNatEditMenuOpen] = useState<boolean>(false);
   const [offices, setOffices] = useState<{ id: number; office: string | null; Country: string | null }[]>([]);
   const [filteredOffices, setFilteredOffices] = useState<{ id: number; office: string | null; Country: string | null }[]>([]);
   const [selectedNationality, setSelectedNationality] = useState<string | null>(null);
@@ -313,11 +623,65 @@ export default function PDFProcessor() {
   const fileInputRef = useRef<HTMLInputElement>(null);
  const [professions, setProfessions] = useState<{ id: number; name: string }[]>([]);
 
+  // الجنسيات المتوفرة فعلياً من جدول المكاتب الخارجية فقط
+  const activeOfficeCountries = useMemo(() => {
+    const map = new Map<string, number>();
+    offices.forEach((o) => {
+      const c = (o.Country || '').trim();
+      if (c) map.set(c, (map.get(c) || 0) + 1);
+    });
+    if (map.size > 0) {
+      return Array.from(map.entries())
+        .map(([country, officeCount]) => ({ country, officeCount }))
+        .sort((a, b) => a.country.localeCompare(b.country));
+    }
+    return nationalities
+      .filter((n) => n.Country)
+      .map((n) => ({ country: n.Country as string, officeCount: 0 }));
+  }, [offices, nationalities]);
+
   // عرض البيانات مع وجود كل الحقول المطلوبة (فارغة إن لم يرسلها Gemini) لملئها يدوياً بدون تكرار
   const displayJsonResponse = useMemo(
     () => buildEffectiveJsonResponse(processingResult?.geminiData?.jsonResponse),
     [processingResult?.geminiData?.jsonResponse]
   );
+
+  // فحص مبكر وفوري لتكرار رقم الجواز بمجرد استخراجه من الذكاء الاصطناعي أو تعديله
+  const extractedPassportForCheck = useMemo(() => {
+    const raw =
+      displayJsonResponse?.Passportnumber ||
+      displayJsonResponse?.passport_number ||
+      displayJsonResponse?.PassportNumber ||
+      displayJsonResponse?.passport ||
+      '';
+    return String(raw).trim();
+  }, [displayJsonResponse]);
+
+  useEffect(() => {
+    if (!extractedPassportForCheck || extractedPassportForCheck.length < 4 || savedHomemaidId) {
+      setDuplicatePassportWorker(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/homemaid/check-passport?passport=${encodeURIComponent(extractedPassportForCheck)}`
+        );
+        if (!res.ok || cancelled) return;
+        const json = await res.json();
+        if (!cancelled) {
+          setDuplicatePassportWorker(json.exists && json.worker ? json.worker : null);
+        }
+      } catch {
+        if (!cancelled) setDuplicatePassportWorker(null);
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [extractedPassportForCheck, savedHomemaidId]);
 
   useEffect(() => {
     const fetchOffices = async () => {
@@ -419,16 +783,15 @@ export default function PDFProcessor() {
     }
   }, [selectedNationality, offices]);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFile = e.target.files?.[0];
+  const applySelectedFile = (selectedFile?: File | null) => {
     if (!selectedFile) {
-      setError('No file selected');
+      setError('لم يتم اختيار أي ملف');
       setFile(null);
       return;
     }
 
     if (selectedFile.type !== 'application/pdf' && !selectedFile.type.startsWith('image/')) {
-      setError('يرجى اختيار ملف PDF أو صورة');
+      setError('يرجى اختيار ملف PDF أو صورة صالحة (JPG, PNG, WEBP)');
       setFile(null);
       return;
     }
@@ -437,21 +800,54 @@ export default function PDFProcessor() {
     setError('');
     setProcessingResult(null);
     setSelectedImages([]);
+    setSelectedProfileImage('');
+    setSelectedFullImage('');
+    setUploadedImageUrls([]);
     setSaveMessage('');
+    setBgGeminiStatus('idle');
+    bgGeminiPromiseRef.current = null;
+
+    // بدء استخراج الصور + تحليل الذكاء الاصطناعي تلقائياً وفوراً بالتوازي بدون أي ضغطة إضافية
+    handleFileUpload(selectedFile);
   };
 
-  const handleFileUpload = async () => {
-    if (!file) {
-      setError('Please select a file first');
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    applySelectedFile(e.target.files?.[0]);
+  };
+
+  const handleDropFile = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    const dropped = e.dataTransfer.files?.[0];
+    if (dropped) {
+      applySelectedFile(dropped);
+    }
+  };
+
+  const formatFileSize = (bytes: number) => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
+
+  const handleFileUpload = async (fileOverride?: File) => {
+    const targetFile = fileOverride || file;
+    if (!targetFile) {
+      setError('يرجى اختيار ملف أولاً');
       return;
     }
 
     setIsProcessing(true);
     setError('');
 
+    // تشغيل تحليل الذكاء الاصطناعي بالخلفية بالتوازي مع استخراج الصور لتقليص وقت الانتظار للنصف
+    setBgGeminiStatus('running');
+    bgGeminiPromiseRef.current = handleDataExtraction('gemini-2.5-flash', targetFile, false);
+
     try {
       const imageFormData = new FormData();
-      imageFormData.append('file', file);
+      imageFormData.append('file', targetFile);
 
       const imageResponse = await fetch('https://extract.rawaes.com/extract-images', {
         method: 'POST',
@@ -460,24 +856,24 @@ export default function PDFProcessor() {
 
       if (!imageResponse.ok) {
         const errorData = await imageResponse.json();
-        throw new Error(errorData.detail || 'Failed to extract images');
+        throw new Error(errorData.detail || 'فشل في استخراج الصور من الملف');
       }
 
       const imageResult = await imageResponse.json();
       const extractedImages = (imageResult.image_urls || []).map(normalizeImageUrl);
 
       if (extractedImages.length === 0) {
-        throw new Error('No images found in the file');
+        throw new Error('لم يتم العثور على صور داخل الملف');
       }
 
-      setProcessingResult({
+      setProcessingResult((prev) => ({
         extractedImages,
-        geminiData: { jsonResponse: {} },
-        errors: [],
-      });
+        geminiData: prev?.geminiData || { jsonResponse: {} },
+        errors: prev?.errors || [],
+      }));
       setCurrentStep('select-images');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'An error occurred');
+      setError(err instanceof Error ? err.message : 'حدث خطأ أثناء معالجة الملف');
     } finally {
       setIsProcessing(false);
     }
@@ -489,62 +885,47 @@ export default function PDFProcessor() {
       return;
     }
 
-    // الصورة الشخصية إلزامية، صورة الطول اختيارية
     const imagesToUpload = [selectedProfileImage];
     if (selectedFullImage) {
       imagesToUpload.push(selectedFullImage);
     }
-    
+
     setSelectedImages(imagesToUpload);
     setIsUploadingImages(true);
     setError('');
 
     try {
-      const uploadedUrls: string[] = [];
+      // رفع الصور المختارة إلى DigitalOcean بالتوازي (Promise.all) بدلاً من التتابع
+      const uploadResults = await Promise.all(
+        imagesToUpload.map(async (imageUrl, i) => {
+          try {
+            const imageResponse = await fetchWithTimeout(imageUrl);
+            if (!imageResponse.ok) return null;
+            const imageBlob = await imageResponse.blob();
 
-      for (let i = 0; i < imagesToUpload.length; i++) {
-        const imageUrl = imagesToUpload[i];
-        
-        try {
-          // Fetch the image from the extracted URL
-          const imageResponse = await fetchWithTimeout(imageUrl);
-          if (!imageResponse.ok) {
-            console.error(`Failed to fetch image ${i}:`, imageResponse.status);
-            continue;
+            const presignedResponse = await fetchWithTimeout(
+              `/api/upload-image-presigned-url/image-${Date.now()}-${i}`
+            );
+            if (!presignedResponse.ok) return null;
+            const { url, filePath } = await presignedResponse.json();
+
+            const uploadResponse = await fetchWithTimeout(url, {
+              method: 'PUT',
+              body: imageBlob,
+              headers: {
+                'Content-Type': imageBlob.type || 'image/jpeg',
+                'x-amz-acl': 'public-read',
+              },
+            });
+            return uploadResponse.ok ? (filePath as string) : null;
+          } catch (imageError) {
+            console.error(`Error processing image ${i}:`, imageError);
+            return null;
           }
+        })
+      );
 
-          const imageBlob = await imageResponse.blob();
-          
-          // Get presigned URL for Digital Ocean
-          const presignedResponse = await fetchWithTimeout(`/api/upload-image-presigned-url/image-${Date.now()}-${i}`);
-          if (!presignedResponse.ok) {
-            console.error(`Failed to get presigned URL for image ${i}:`, presignedResponse.status);
-            continue;
-          }
-
-          const { url, filePath } = await presignedResponse.json();
-
-          // Upload to Digital Ocean
-          const uploadResponse = await fetchWithTimeout(url, {
-            method: 'PUT',
-            body: imageBlob,
-            headers: {
-              'Content-Type': imageBlob.type || 'image/jpeg',
-              'x-amz-acl': 'public-read',
-            },
-          });
-
-          if (uploadResponse.ok) {
-            uploadedUrls.push(filePath);
-            console.log(`Successfully uploaded image ${i}:`, filePath);
-          } else {
-            console.error(`Failed to upload image ${i}:`, uploadResponse.status);
-          }
-        } catch (imageError) {
-          console.error(`Error processing image ${i}:`, imageError);
-          continue;
-        }
-      }
+      const uploadedUrls = uploadResults.filter((u): u is string => Boolean(u));
 
       if (uploadedUrls.length === 0) {
         throw new Error('فشل في رفع جميع الصور');
@@ -552,11 +933,31 @@ export default function PDFProcessor() {
 
       setUploadedImageUrls(uploadedUrls);
       setIsUploadingImages(false);
-      // الانتقال التلقائي لمرحلة استخراج البيانات وبدء الاستخراج
+
+      // إذا كان الذكاء الاصطناعي قد أنهى استخراج البيانات بالخلفية ننتقل مباشرة لصفحة المراجعة فوراً (0 ثانية انتظار!)
+      const hasExtractedData =
+        processingResult?.geminiData?.jsonResponse &&
+        Object.keys(processingResult.geminiData.jsonResponse).length > 0;
+
+      if (hasExtractedData || bgGeminiStatus === 'done') {
+        setCurrentStep('save');
+        return;
+      }
+
+      // إذا كان لا يزال يعمل بالخلفية ننتظر نفس الطلب المفتوح بدون إرسال طلب جديد
+      if (bgGeminiPromiseRef.current) {
+        setCurrentStep('extract-data');
+        const ok = await bgGeminiPromiseRef.current;
+        if (ok) {
+          setCurrentStep('save');
+        }
+        return;
+      }
+
+      // احتياطاً إذا لم يبدأ أو فشل سابقاً
       setCurrentStep('extract-data');
-      // بدء استخراج البيانات تلقائياً بعد نجاح الرفع
       if (file) {
-        await handleDataExtraction();
+        await handleDataExtraction('gemini-2.5-flash', file, true);
       }
     } catch (error: any) {
       console.error('Error uploading images:', error);
@@ -636,18 +1037,25 @@ export default function PDFProcessor() {
     }
   };
 
-  const handleDataExtraction = async (modelName: string = 'gemini-2.5-flash') => {
-    if (!file) {
-      setError('No file available for data extraction');
-      return;
+  const handleDataExtraction = async (
+    modelName: string = 'gemini-2.5-flash',
+    fileOverride?: File,
+    autoAdvance: boolean = true
+  ): Promise<boolean> => {
+    const targetFile = fileOverride || file;
+    if (!targetFile) {
+      setError('لا يوجد ملف متاح لاستخراج البيانات');
+      setBgGeminiStatus('error');
+      return false;
     }
 
-    setIsProcessing(true);
-    setError('');
+    if (autoAdvance) setIsProcessing(true);
+    setBgGeminiStatus('running');
+    if (autoAdvance) setError('');
 
     try {
       const geminiFormData = new FormData();
-      geminiFormData.append('image', file);
+      geminiFormData.append('image', targetFile);
       geminiFormData.append('model', modelName);
 
       const geminiResponse = await fetch('https://aidoc.rawaes.com/api/gemini', {
@@ -786,48 +1194,50 @@ export default function PDFProcessor() {
       delete cleanedJsonResponse.DisplayOrder;
       delete cleanedJsonResponse.displayOrder;
       
-      // التحقق من القيم المستخرجة وحذف القيم غير الصحيحة
-      // التحقق من religion
+      // التحقق من religion وتطبيع الصيغ الإنجليزية والعربية (مثل Roman Catholic -> Non-Muslim - غير مسلم)
       const religionValue = cleanedJsonResponse.religion || cleanedJsonResponse.Religion;
-      if (religionValue && !isValueInOptions(String(religionValue), religionOptions)) {
-        // بدلاً من الحذف، نضبطه لقيمة فارغة ليظهر في النموذج
-        cleanedJsonResponse.religion = "";
-        delete cleanedJsonResponse.Religion;
-      } else if (!cleanedJsonResponse.religion && !cleanedJsonResponse.Religion) {
-         // إذا لم يكن موجوداً أصلاً، ننشئه كقيمة فارغة
-         cleanedJsonResponse.religion = "";
+      const normalizedRel = normalizeReligionValue(religionValue);
+      cleanedJsonResponse.religion = normalizedRel;
+      delete cleanedJsonResponse.Religion;
+
+      // التحقق من educationLevel وتطبيع الصيغ الشائعة (مثل HIGH SCHOOL GRADUATE -> High school - ثانوي)
+      const educationValue = cleanedJsonResponse.educationLevel || cleanedJsonResponse.EducationLevel || cleanedJsonResponse.education_level || cleanedJsonResponse.education || cleanedJsonResponse.Education;
+      cleanedJsonResponse.educationLevel = normalizeEducationValue(educationValue);
+      delete cleanedJsonResponse.EducationLevel;
+      delete cleanedJsonResponse.education_level;
+      delete cleanedJsonResponse.education;
+      delete cleanedJsonResponse.Education;
+
+      // تطبيع الطول (تحويل 5'0" / 5ft 2in / 1.65m إلى سنتيمتر صافي)
+      const rawHeight = cleanedJsonResponse.height || cleanedJsonResponse.Height;
+      if (rawHeight) {
+        cleanedJsonResponse.height = normalizeHeightToCm(rawHeight);
+        delete cleanedJsonResponse.Height;
       }
 
-      // التحقق من educationLevel - إضافة تعليمات المستخدم
-      const educationValue = cleanedJsonResponse.educationLevel || cleanedJsonResponse.EducationLevel || cleanedJsonResponse.education || cleanedJsonResponse.Education;
-      if (!educationValue) {
-         cleanedJsonResponse.educationLevel = "";
-      } else if (educationValue && !isValueInOptions(String(educationValue), educationOptions)) {
-         // إذا كانت القيمة غير موجودة في القائمة، نتركها فارغة ليختارها المستخدم، ولكن نحتفظ بالمفتاح
-         cleanedJsonResponse.educationLevel = "";
-         // تنظيف المفاتيح الأخرى لتجنب التكرار
-         delete cleanedJsonResponse.EducationLevel;
-         delete cleanedJsonResponse.education;
-         delete cleanedJsonResponse.Education;
+      // تطبيع الوزن (إزالة KG وتحويل lbs إلى كجم صافي)
+      const rawWeight = cleanedJsonResponse.weight || cleanedJsonResponse.Weight;
+      if (rawWeight) {
+        cleanedJsonResponse.weight = normalizeWeightToKg(rawWeight);
+        delete cleanedJsonResponse.Weight;
       }
       
       // التحقق من maritalStatus
       const maritalStatusValue = cleanedJsonResponse.maritalStatus || cleanedJsonResponse.marital_status || cleanedJsonResponse.MaritalStatus || cleanedJsonResponse.maritalstatus;
       if (maritalStatusValue && !isValueInOptions(String(maritalStatusValue), maritalStatusOptions)) {
-        delete cleanedJsonResponse.maritalStatus;
+        const msLow = String(maritalStatusValue).toLowerCase().trim();
+        if (/single|unmarried|أعزب|عزباء|عازب/.test(msLow)) {
+          cleanedJsonResponse.maritalStatus = 'Single - عازبة';
+        } else if (/married|متزوج/.test(msLow)) {
+          cleanedJsonResponse.maritalStatus = 'Married - متزوجة';
+        } else if (/divorced|widow|مطلق|أرمل/.test(msLow)) {
+          cleanedJsonResponse.maritalStatus = 'Divorced - مطلقة';
+        } else {
+          delete cleanedJsonResponse.maritalStatus;
+        }
         delete cleanedJsonResponse.marital_status;
         delete cleanedJsonResponse.MaritalStatus;
         delete cleanedJsonResponse.maritalstatus;
-      }
-      
-      // التحقق من educationLevel
-      const educationLevelValue = cleanedJsonResponse.educationLevel || cleanedJsonResponse.education_level || cleanedJsonResponse.EducationLevel || cleanedJsonResponse.education || cleanedJsonResponse.Education;
-      if (educationLevelValue && !isValueInOptions(String(educationLevelValue), educationOptions)) {
-        delete cleanedJsonResponse.educationLevel;
-        delete cleanedJsonResponse.education_level;
-        delete cleanedJsonResponse.EducationLevel;
-        delete cleanedJsonResponse.education;
-        delete cleanedJsonResponse.Education;
       }
       
       // التحقق من skills object
@@ -884,6 +1294,30 @@ export default function PDFProcessor() {
         }
       }
       
+      // استبعاد اسم شركتنا (شركة روائس للاستقدام) إذا قرأه الذكاء الاصطناعي بالخطأ كمكتب خارجي لأننا وسيط ولسنا مكتباً خارجياً
+      const rawExtractedOffice =
+        cleanedJsonResponse.company_name ||
+        cleanedJsonResponse.CompanyName ||
+        cleanedJsonResponse.office_name ||
+        cleanedJsonResponse.OfficeName;
+      if (rawExtractedOffice && /روائس|rawaes/i.test(String(rawExtractedOffice))) {
+        delete cleanedJsonResponse.company_name;
+        delete cleanedJsonResponse.CompanyName;
+        delete cleanedJsonResponse.office_name;
+        delete cleanedJsonResponse.OfficeName;
+      }
+
+      // تعبئة الجنس تلقائياً من الصفحة التي دخل منها الموظف (?gender=female|male) إذا لم يستخرجه الذكاء الاصطناعي
+      const existingGender =
+        cleanedJsonResponse.gender ||
+        cleanedJsonResponse.Gender ||
+        cleanedJsonResponse.sex ||
+        cleanedJsonResponse.Sex;
+      const routeGender = String(router.query.gender || '').toLowerCase().trim();
+      if (!existingGender && (routeGender === 'female' || routeGender === 'male')) {
+        cleanedJsonResponse.gender = routeGender;
+      }
+
       const geminiData = { jsonResponse: cleanedJsonResponse };
 
       // أولاً: التحقق من الجنسية والتعرف عليها
@@ -908,27 +1342,24 @@ export default function PDFProcessor() {
           );
           setFilteredOffices(filtered);
           
-          // التحقق من أن المكتب المستخرج ينتمي للجنسية المختارة
+          // التحقق من أن المكتب المستخرج ينتمي للجنسية المختارة (بمطابقة ذكية تتجاوز النقاط والفواصل والأسماء المختصرة)
           const extractedOfficeName = geminiData.jsonResponse.company_name || geminiData.jsonResponse.CompanyName || geminiData.jsonResponse.office_name || geminiData.jsonResponse.OfficeName;
           
           if (extractedOfficeName) {
-            const normalizedOffice = String(extractedOfficeName).toLowerCase().trim();
-            const matchedOffice = filtered.find(o => o.office?.toLowerCase().trim() === normalizedOffice);
+            const matchedOffice = matchOfficeSmart(extractedOfficeName, filtered);
             
-            if (!matchedOffice && filtered.length > 0) {
+            if (matchedOffice && matchedOffice.office) {
+              // تثبيت الاسم الرسمي المطابق من قاعدة البيانات تلقائياً
+              geminiData.jsonResponse.company_name = matchedOffice.office;
+              geminiData.jsonResponse.office_name = matchedOffice.office;
+              delete geminiData.jsonResponse.CompanyName;
+              delete geminiData.jsonResponse.OfficeName;
+              setInvalidOffice(null);
+            } else {
               // المكتب غير موجود في قائمة مكاتب هذه الجنسية
               const officeField = geminiData.jsonResponse.company_name || geminiData.jsonResponse.CompanyName ? 'company_name' : 'office_name';
               setInvalidOffice({ field: officeField, value: String(extractedOfficeName) });
-              // تعيين الجنسية في حقل اختيار الجنسية
               setSelectedOfficeNationality(nationalityCountry);
-            } else if (!matchedOffice && filtered.length === 0) {
-              // لا توجد مكاتب لهذه الجنسية
-              const officeField = geminiData.jsonResponse.company_name || geminiData.jsonResponse.CompanyName ? 'company_name' : 'office_name';
-              setInvalidOffice({ field: officeField, value: String(extractedOfficeName) });
-              // تعيين الجنسية في حقل اختيار الجنسية
-              setSelectedOfficeNationality(nationalityCountry);
-            } else {
-              setInvalidOffice(null);
             }
           } else {
             setInvalidOffice(null);
@@ -950,14 +1381,17 @@ export default function PDFProcessor() {
         setFilteredOffices(offices);
         setInvalidNationality({ field: 'nationality', value: 'غير متوفرة' });
         
-        // التحقق من المكتب بدون تصفية
+        // التحقق من المكتب بدون تصفية بمطابقة ذكية
         const extractedOfficeName = geminiData.jsonResponse.company_name || geminiData.jsonResponse.CompanyName || geminiData.jsonResponse.office_name || geminiData.jsonResponse.OfficeName;
         if (extractedOfficeName) {
-          const officeNames = offices.map(o => o.office?.toLowerCase().trim()).filter(Boolean);
-          const normalizedExtracted = String(extractedOfficeName).toLowerCase().trim();
-          const isValidOffice = officeNames.some(officeName => officeName === normalizedExtracted);
-          
-          if (!isValidOffice && offices.length > 0) {
+          const matchedOffice = matchOfficeSmart(extractedOfficeName, offices);
+          if (matchedOffice && matchedOffice.office) {
+            geminiData.jsonResponse.company_name = matchedOffice.office;
+            geminiData.jsonResponse.office_name = matchedOffice.office;
+            delete geminiData.jsonResponse.CompanyName;
+            delete geminiData.jsonResponse.OfficeName;
+            setInvalidOffice(null);
+          } else if (offices.length > 0) {
             const officeField = geminiData.jsonResponse.company_name || geminiData.jsonResponse.CompanyName ? 'company_name' : 'office_name';
             setInvalidOffice({ field: officeField, value: String(extractedOfficeName) });
           } else {
@@ -968,7 +1402,7 @@ export default function PDFProcessor() {
         }
       }
 
-      // التحقق من المهنة وحذفها إذا لم تكن موجودة في القائمة
+      // التحقق من المهنة بمطابقة عربي وإنجليزي ضد مهن النظام، وإذا لم تُطابق تبقى فارغة (غير محدد)
       const extractedProfession = geminiData.jsonResponse.job_title || 
                                    geminiData.jsonResponse.JobTitle || 
                                    geminiData.jsonResponse.profession || 
@@ -977,13 +1411,16 @@ export default function PDFProcessor() {
                                    geminiData.jsonResponse.Job;
       
       if (extractedProfession && professions.length > 0) {
-        const normalizedExtracted = String(extractedProfession).toLowerCase().trim();
-        const matchedProfession = professions.find(p => 
-          p.name?.toLowerCase().trim() === normalizedExtracted
-        );
-        
-        if (!matchedProfession) {
-          // المهنة غير موجودة في القائمة - حذفها من البيانات
+        const matchedProfession = matchProfessionBilingual(extractedProfession, professions);
+        if (matchedProfession) {
+          geminiData.jsonResponse.job_title = matchedProfession.name;
+          delete geminiData.jsonResponse.JobTitle;
+          delete geminiData.jsonResponse.profession;
+          delete geminiData.jsonResponse.Profession;
+          delete geminiData.jsonResponse.job;
+          delete geminiData.jsonResponse.Job;
+        } else {
+          // المهنة غير موجودة في قائمة مهن النظام - تبقى غير محددة
           delete geminiData.jsonResponse.job_title;
           delete geminiData.jsonResponse.JobTitle;
           delete geminiData.jsonResponse.profession;
@@ -999,12 +1436,19 @@ export default function PDFProcessor() {
           : { extractedImages: [], geminiData, errors: [] }
       );
       setCurrentModel(modelName);
-      // الانتقال التلقائي لمرحلة حفظ البيانات
-      setCurrentStep('save');
+      setBgGeminiStatus('done');
+      if (autoAdvance) {
+        setCurrentStep('save');
+      }
+      return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'An error occurred during data extraction');
+      setBgGeminiStatus('error');
+      if (autoAdvance) {
+        setError(err instanceof Error ? err.message : 'حدث خطأ أثناء استخراج البيانات');
+      }
+      return false;
     } finally {
-      setIsProcessing(false);
+      if (autoAdvance) setIsProcessing(false);
     }
   };
 
@@ -1131,6 +1575,22 @@ export default function PDFProcessor() {
   };
 
   const startEditingField = (key: string, value: any) => {
+    const kLow = key.toLowerCase();
+    if (kLow === 'phone' || kLow === 'mobile' || kLow === 'phonenumber' || kLow === 'phone_number') {
+      const raw = value && String(value) !== 'null' && String(value) !== 'undefined' ? String(value).trim() : '';
+      const matchedFromPhone = findDialEntryByPhone(raw);
+      const matchedFromNat = findDialEntryByNationality(selectedNationality);
+      const chosenDial = matchedFromPhone?.dial || matchedFromNat?.dial || '+966';
+      setPhoneDialCode(chosenDial);
+      setPhoneDialMenuOpen(false);
+      let localPart = raw;
+      if (matchedFromPhone) {
+        localPart = raw.replace(/^00/, '+').slice(matchedFromPhone.dial.length).trim();
+      }
+      setEditingField({ key, value: localPart });
+      return;
+    }
+
     // معالجة القيم الفارغة أو null أو undefined
     let baseVal = '';
     if (value !== null && value !== undefined) {
@@ -1556,17 +2016,29 @@ const handleSave = async () => {
         return;
       }
     } else if (!extractedNationality) {
-      setError('يجب اختيار جنسية صحيحة من قائمة الجنسيات قبل الحفظ');
+      const msg = 'يجب اختيار الجنسية من القائمة قبل الحفظ (حقل إلزامي)';
+      setError(msg);
+      showToast(msg, 'error');
       setInvalidNationality({ field: 'nationality', value: 'غير متوفرة' });
+      document.getElementById('required-nationality-row')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
 
-    // --- 2. التحقق من المكتب ---
+    // --- 2. التحقق من المكتب (إلزامي دائماً) ---
     const extractedOfficeName = jsonResponse.company_name || 
                                 jsonResponse.CompanyName ||
                                 jsonResponse.office_name || 
                                 jsonResponse.OfficeName;
     
+    if (!extractedOfficeName || !String(extractedOfficeName).trim()) {
+      const msg = 'يجب اختيار المكتب الخارجي من القائمة قبل الحفظ (حقل إلزامي)';
+      setError(msg);
+      showToast(msg, 'error');
+      setInvalidOffice({ field: 'office_name', value: 'غير محدد' });
+      document.getElementById('required-office-row')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
     if (extractedOfficeName) {
       const normalizedExtracted = String(extractedOfficeName).toLowerCase().trim();
       
@@ -2080,16 +2552,19 @@ const handleSave = async () => {
         baby_sitter_level: flattenedData.baby_sitter_level,
       });
 
+      const authToken = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
       const response = await fetch('/api/save-pdf-data', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
         body: JSON.stringify({
           sessionId,
           selectedImages: uploadedImageUrls.length > 0 ? uploadedImageUrls : selectedImages,
           geminiData: { jsonResponse: flattenedData },
           originalFileName: file?.name || 'document.pdf',
-          notes,
-          processedBy: 'Admin User',
+          contractType: router.query.contractType === 'rental' ? 'rental' : 'recruitment',
         }),
       });
 
@@ -2098,13 +2573,16 @@ const handleSave = async () => {
         throw new Error(errorData.error || 'Failed to save data');
       }
 
-      const successMessage = 'تم حفظ بيانات الموظف بنجاح! ✓';
+      const savedJson = await response.json();
+      try {
+        sessionStorage.removeItem(AI_DRAFT_STORAGE_KEY);
+      } catch {}
+      const successMessage = 'تم حفظ ملف العاملة في النظام بنجاح!';
+      setSavedHomemaidId(savedJson?.homemaidId ? Number(savedJson.homemaidId) : null);
       setSaveMessage(successMessage);
+      setDuplicatePassportWorker(null);
       showToast(successMessage, 'success');
-
-      setTimeout(() => {
-        resetForm();
-      }, 2000);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       console.error("Save Error:", err);
       const errorMessage = err instanceof Error ? err.message : 'حدث خطأ أثناء الحفظ';
@@ -2115,16 +2593,80 @@ const handleSave = async () => {
     }
   };
 
+  const AI_DRAFT_STORAGE_KEY = 'rawaes_ai_worker_draft_v1';
+  const draftHydratedRef = useRef(false);
+
+  // استعادة المسودة تلقائياً عند تحديث الصفحة (F5) حتى لا يضيع العمل
+  useEffect(() => {
+    if (draftHydratedRef.current) return;
+    draftHydratedRef.current = true;
+    try {
+      const raw = sessionStorage.getItem(AI_DRAFT_STORAGE_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (saved && saved.processingResult) {
+        setProcessingResult(saved.processingResult);
+        if (Array.isArray(saved.selectedImages)) setSelectedImages(saved.selectedImages);
+        if (saved.selectedProfileImage) setSelectedProfileImage(saved.selectedProfileImage);
+        if (saved.selectedFullImage) setSelectedFullImage(saved.selectedFullImage);
+        if (Array.isArray(saved.uploadedImageUrls)) setUploadedImageUrls(saved.uploadedImageUrls);
+        if (saved.selectedNationality) setSelectedNationality(saved.selectedNationality);
+        if (saved.currentModel) setCurrentModel(saved.currentModel);
+        if (saved.currentStep && ['upload', 'select-images', 'extract-data', 'save'].includes(saved.currentStep)) {
+          setCurrentStep(saved.currentStep);
+        }
+      }
+    } catch {}
+  }, []);
+
+  // حفظ المسودة تلقائياً في sessionStorage عند أي تعديل
+  useEffect(() => {
+    if (!draftHydratedRef.current) return;
+    if (!processingResult) return;
+    try {
+      sessionStorage.setItem(
+        AI_DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          currentStep,
+          processingResult,
+          selectedImages,
+          selectedProfileImage,
+          selectedFullImage,
+          uploadedImageUrls,
+          selectedNationality,
+          currentModel,
+        })
+      );
+    } catch {}
+  }, [
+    currentStep,
+    processingResult,
+    selectedImages,
+    selectedProfileImage,
+    selectedFullImage,
+    uploadedImageUrls,
+    selectedNationality,
+    currentModel,
+  ]);
+
   const resetForm = () => {
+    try {
+      sessionStorage.removeItem(AI_DRAFT_STORAGE_KEY);
+    } catch {}
     setFile(null);
     setProcessingResult(null);
     setSelectedImages([]);
     setSelectedProfileImage('');
     setSelectedFullImage('');
     setUploadedImageUrls([]);
+    setSelectedNationality(null);
+    setInvalidNationality(null);
+    setInvalidOffice(null);
     setNotes('');
     setError('');
     setSaveMessage('');
+    setSavedHomemaidId(null);
+    setDuplicatePassportWorker(null);
     setCurrentStep('upload');
     setCurrentModel('gemini-2.5-flash');
     setIsRetryingWithPro(false);
@@ -2133,661 +2675,762 @@ const handleSave = async () => {
     }
   };
 
+  const stepsConfig = [
+    {
+      step: 'select-images',
+      label: '1. رفع السيرة الذاتية واختيار الصور',
+      completed: currentStep === 'save' || uploadedImageUrls.length > 0,
+      isActive: currentStep === 'upload' || currentStep === 'select-images' || currentStep === 'extract-data',
+    },
+    {
+      step: 'save',
+      label: '2. مراجعة البيانات وحفظ الملف',
+      completed: !!saveMessage,
+      isActive: currentStep === 'save',
+    },
+  ];
+
   return (
     <Layout>
       <Head>
-        <title>PDF Processor - Document Analysis</title>
-        <meta name="description" content="Elegant PDF processing tool for extracting images and data with AI." />
+        <title>إضافة عاملة بالذكاء الاصطناعي | روائس للاستقدام</title>
+        <meta name="description" content="استخراج بيانات وصور السيرة الذاتية بالذكاء الاصطناعي وإضافتها مباشرة للنظام" />
       </Head>
 
-      <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 py-12 font-sans">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="bg-white shadow-2xl rounded-2xl overflow-hidden transition-all duration-300 hover:shadow-3xl">
-            <div className="px-6 py-8 sm:p-10">
-              <h1 className="text-3xl font-extrabold text-gray-900 mb-8 text-right">
-                معالج المستندات PDF
-              </h1>
-
-              {/* Progress Steps */}
-              <div className="mb-10">
-                <div className="flex justify-between items-center">
-                   {[
-                     { step: 'upload', label: 'رفع الملف', completed: !!file },
-                     { step: 'select-images', label: 'اختيار ورفع الصور', completed: uploadedImageUrls.length > 0 },
-                     { step: 'extract-data', label: 'استخراج البيانات', completed: !!(processingResult && processingResult.geminiData) },
-                     { step: 'save', label: 'حفظ البيانات', completed: !!saveMessage },
-                   ].map(({ step, label, completed }, index) => (
-                    <div
-                      key={step}
-                       className={`flex items-center transition-all duration-300 ${
-                         currentStep === step
-                           ? 'text-indigo-600'
-                           : completed
-                           ? 'text-green-600'
-                           : 'text-gray-400'
-                       }`}
-                    >
-                      <div
-                        className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold text-lg transition-all duration-300 ${
-                          currentStep === step
-                            ? 'bg-indigo-600 text-white'
-                            : completed
-                            ? 'bg-green-600 text-white'
-                            : 'bg-gray-200 text-gray-600'
-                        }`}
-                      >
-                        {completed ? '✓' : index + 1}
-                      </div>
-                      <span className="mr-3 text-sm font-medium">{label}</span>
-                    </div>
-                  ))}
+      <div className="w-full min-h-screen bg-[#F5F7F9] px-4 sm:px-6 py-5 font-tajawal" dir="rtl">
+        <div className="w-full space-y-5">
+          {/* Unified Top Header + Contextual Step Controls + Integrated Stepper */}
+          <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+            <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 border-b border-gray-100">
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => router.back()}
+                  title="العودة للقائمة"
+                  className="w-9 h-9 rounded-xl border border-gray-200 bg-white text-gray-600 hover:text-[#1A4D4F] hover:border-[#1A4D4F]/40 hover:bg-teal-50/50 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                >
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <div className="w-9 h-9 rounded-xl bg-[#1A4D4F]/10 border border-[#1A4D4F]/20 text-[#1A4D4F] flex items-center justify-center font-extrabold text-xs shrink-0">
+                  AI
+                </div>
+                <div className="min-w-0">
+                  <h1 className="text-base sm:text-lg font-bold text-gray-900 truncate">
+                    إضافة عاملة بالذكاء الاصطناعي
+                  </h1>
+                  <p className="text-[11px] text-gray-500 mt-0.5 truncate">
+                    {currentStep === 'save'
+                      ? 'جميع الحقول مطلوبة لإكمال الحفظ باستثناء رقم الجوال والصورة بالطول — اضغط على أي حقل لتعديله.'
+                      : currentStep === 'select-images'
+                        ? 'اختر الصورة الشخصية (إلزامي) والصورة بالطول (اختياري) ثم اضغط تأكيد للتحليل التلقائي.'
+                        : 'ارفع ملف السيرة الذاتية (PDF أو صورة) ليتم استخراج الصور والبيانات وتجهيز الملف تلقائياً.'}
+                  </p>
                 </div>
               </div>
 
-              {/* Step 1: File Upload */}
-              {currentStep === 'upload' && (
-                <div className="mb-10">
-                  <h2 className="text-xl font-semibold text-gray-900 mb-5 text-right">
-                    الخطوة 1: رفع ملف PDF
-                  </h2>
-                  <div className="border-2 border-dashed border-gray-200 rounded-xl p-8 bg-gray-50 hover:border-indigo-300 transition-all duration-300">
-                    <div className="text-center">
-                      <svg
-                        className="mx-auto h-16 w-16 text-gray-400"
-                        stroke="currentColor"
-                        fill="none"
-                        viewBox="0 0 48 48"
-                        aria-hidden="true"
-                      >
-                        <path
-                          d="M28 8H12a4 4 0 00-4 4v20m32-12v8m0 0v8a4 4 0 01-4 4H12a4 4 0 01-4-4v-4m32-4l-3.172-3.172a4 4 0 00-5.656 0L28 28M8 32l9.172-9.172a4 4 0 015.656 0L28 28m0 0l4 4m4-24h8m-4-4v8m-12 4h.02"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
-                      <div className="mt-4">
-                        <label
-                          htmlFor="file-upload"
-                          className="cursor-pointer inline-block"
-                        >
-                          <span className="block text-base font-semibold text-gray-900">
-                            رفع ملف PDF أو صورة
-                          </span>
-                          <span className="block text-sm text-gray-500 mt-1">
-                            اضغط للاختيار أو اسحب الملف هنا (PDF أو صورة)
-                          </span>
-                        </label>
-                        <input
-                          ref={fileInputRef}
-                          id="file-upload"
-                          name="file-upload"
-                          type="file"
-                          accept=".pdf,image/*"
-                          className="sr-only"
-                          onChange={handleFileChange}
-                          aria-label="Upload PDF or image file"
-                        />
-                      </div>
-                      {file && (
-                        <p className="mt-3 text-sm text-green-600 font-medium">
-                          الملف المختار: {file.name}
-                        </p>
-                      )}
-                    </div>
-                  </div>
+              {/* Minimal Utility Controls in Header (Navigation is via the steps below; primary Next/Save is at the bottom) */}
+              <div className="flex flex-wrap items-center gap-2">
+                {currentStep === 'save' && (
+                  <button
+                    type="button"
+                    onClick={handleProModelRetry}
+                    disabled={isRetryingWithPro || currentModel === 'gemini-2.0-flash-exp'}
+                    title={`النموذج الحالي: ${currentModel}`}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-gray-200 bg-white text-gray-700 text-xs font-semibold hover:bg-gray-50 hover:text-[#1A4D4F] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  >
+                    {isRetryingWithPro ? (
+                      <>
+                        <span className="w-3.5 h-3.5 rounded-full border-2 border-[#1A4D4F] border-t-transparent animate-spin" />
+                        <span>إعادة التحليل...</span>
+                      </>
+                    ) : (
+                      <span>إعادة التحليل</span>
+                    )}
+                  </button>
+                )}
+                {(file || processingResult) && (
+                  <button
+                    type="button"
+                    onClick={resetForm}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-gray-600 hover:bg-gray-50 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>البدء من جديد</span>
+                  </button>
+                )}
+                {currentStep === 'upload' && (
+                  <button
+                    type="button"
+                    onClick={() => router.push('/admin/newhomemaids')}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-gray-300 bg-white text-xs font-bold text-gray-700 hover:bg-gray-50 hover:text-[#1A4D4F] transition-colors cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>الإضافة يدوياً</span>
+                  </button>
+                )}
+              </div>
+            </div>
 
-                  {error && (
-                    <div className="mt-4 p-4 bg-red-50 border border-red-200 rounded-lg">
-                      <p className="text-sm text-red-600">{error}</p>
+            {/* Integrated Compact 2-Stage Stepper (Click any unlocked stage to navigate) */}
+            <div className="px-5 py-2.5 bg-gray-50/70">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {stepsConfig.map(({ step, label, completed, isActive }, index) => {
+                  const canJump =
+                    step === 'select-images' ||
+                    (step === 'save' && !!processingResult?.geminiData?.jsonResponse && Object.keys(processingResult.geminiData.jsonResponse).length > 0);
+                  const targetStep =
+                    step === 'select-images'
+                      ? processingResult?.extractedImages?.length
+                        ? 'select-images'
+                        : 'upload'
+                      : 'save';
+                  return (
+                    <button
+                      key={step}
+                      type="button"
+                      disabled={!canJump}
+                      onClick={() => canJump && setCurrentStep(targetStep as any)}
+                      title={canJump ? `الانتقال إلى: ${label}` : undefined}
+                      className={`flex items-center gap-2.5 px-3.5 py-2 rounded-lg border text-right transition-all ${
+                        isActive
+                          ? 'bg-white border-[#1A4D4F]/40 shadow-2xs text-[#1A4D4F]'
+                          : completed || canJump
+                            ? 'bg-emerald-50/60 border-emerald-200/80 text-emerald-800 hover:bg-emerald-100/70 cursor-pointer'
+                            : 'bg-transparent border-transparent text-gray-400 cursor-default'
+                      }`}
+                    >
+                      <div
+                        className={`w-6 h-6 rounded-md flex items-center justify-center text-[11px] font-bold shrink-0 transition-colors ${
+                          isActive
+                            ? 'bg-[#1A4D4F] text-white'
+                            : completed
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-gray-200/80 text-gray-500'
+                        }`}
+                      >
+                        {completed ? <Check className="w-3.5 h-3.5" /> : index + 1}
+                      </div>
+                      <span className={`text-xs truncate ${isActive || completed ? 'font-bold' : 'font-medium'}`}>
+                        {label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Early Duplicate Passport Warning Banner (visible immediately on Step 1 & Step 2) */}
+          {duplicatePassportWorker && !saveMessage && (
+            <div className="p-4 bg-red-50 border border-red-300 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-red-800 shadow-2xs">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <AlertCircle className="w-5 h-5 text-red-600 shrink-0" />
+                <div className="text-right">
+                  <p className="text-sm font-bold text-red-900">
+                    تنبيه: رقم الجواز ({duplicatePassportWorker.passport}) مسجّل مسبقاً في النظام!
+                  </p>
+                  <p className="text-xs text-red-700 mt-0.5">
+                    العاملة المسجّلة: <strong>{duplicatePassportWorker.name}</strong> (#{duplicatePassportWorker.id})
+                    {duplicatePassportWorker.officeName ? ` — المكتب: ${duplicatePassportWorker.officeName}` : ''}
+                  </p>
+                </div>
+              </div>
+              <a
+                href={`/admin/homemaidinfo?id=${duplicatePassportWorker.id}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-red-600 text-white text-xs font-bold hover:bg-red-700 transition-colors shrink-0"
+              >
+                <span>فتح ملف العاملة</span>
+              </a>
+            </div>
+          )}
+
+          {/* Step 1: Smart Upload Studio */}
+          {currentStep === 'upload' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Main Dropzone Card */}
+              <div className="lg:col-span-8 bg-white rounded-2xl border border-gray-200 shadow-xs p-6">
+                <div className="flex items-center justify-between mb-4">
+                  <div>
+                    <h2 className="text-base font-bold text-gray-900">رفع ملف السيرة الذاتية</h2>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      يدعم ملفات PDF متعددة الصفحات أو صور السير الذاتية عالية الدقة
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {['PDF', 'JPG', 'PNG'].map((fmt) => (
+                      <span
+                        key={fmt}
+                        className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-600 text-[10px] font-bold tracking-wide"
+                      >
+                        {fmt}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!isDragging) setIsDragging(true);
+                  }}
+                  onDragLeave={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setIsDragging(false);
+                  }}
+                  onDrop={handleDropFile}
+                  onClick={() => !file && fileInputRef.current?.click()}
+                  className={`relative border-2 border-dashed rounded-2xl p-8 sm:p-10 transition-all duration-200 ${
+                    isDragging
+                      ? 'border-[#1A4D4F] bg-teal-50/70 scale-[1.01]'
+                      : file
+                        ? 'border-emerald-300 bg-emerald-50/30'
+                        : 'border-gray-300 bg-gray-50/70 hover:border-[#1A4D4F]/60 hover:bg-teal-50/30 cursor-pointer'
+                  }`}
+                >
+                  <input
+                    ref={fileInputRef}
+                    id="file-upload"
+                    name="file-upload"
+                    type="file"
+                    accept=".pdf,image/*"
+                    className="sr-only"
+                    onChange={handleFileChange}
+                    aria-label="Upload PDF or image file"
+                  />
+
+                  {!file ? (
+                    <div className="flex flex-col items-center text-center">
+                      <div
+                        className={`w-16 h-16 rounded-2xl flex items-center justify-center mb-4 transition-colors ${
+                          isDragging
+                            ? 'bg-[#1A4D4F] text-white'
+                            : 'bg-[#1A4D4F]/10 text-[#1A4D4F]'
+                        }`}
+                      >
+                        <Upload className="w-8 h-8" />
+                      </div>
+                      <p className="text-base font-bold text-gray-900">
+                        {isDragging ? 'أفلت الملف هنا للرفع الفوري' : 'اسحب ملف السيرة الذاتية هنا أو اضغط للاختيار'}
+                      </p>
+                      <p className="text-xs text-gray-500 mt-1.5 max-w-md">
+                        سيقوم الذكاء الاصطناعي باستخراج الصور الشخصية والطولية وقراءة كامل بيانات العاملة والمهارات والجواز تلقائياً
+                      </p>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          fileInputRef.current?.click();
+                        }}
+                        className="mt-5 inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-[#1A4D4F] text-white text-xs font-bold hover:bg-[#164044] transition-colors shadow-xs cursor-pointer"
+                      >
+                        <Upload className="w-4 h-4" />
+                        <span>اختيار ملف من الجهاز</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white rounded-xl border border-emerald-200 p-4 shadow-2xs">
+                      <div className="flex items-center gap-3.5 min-w-0 w-full sm:w-auto">
+                        <div className="w-12 h-12 rounded-xl bg-[#1A4D4F]/10 text-[#1A4D4F] flex items-center justify-center shrink-0">
+                          {file.type === 'application/pdf' ? (
+                            <FileText className="w-6 h-6" />
+                          ) : (
+                            <ImageIcon className="w-6 h-6" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1 text-right">
+                          <p className="text-sm font-bold text-gray-900 truncate" dir="ltr">
+                            {file.name}
+                          </p>
+                          <div className="flex items-center gap-2 mt-1 text-xs text-gray-500">
+                            <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              جاهز للتحليل
+                            </span>
+                            <span>•</span>
+                            <span className="tabular-nums">{formatFileSize(file.size)}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            fileInputRef.current?.click();
+                          }}
+                          className="h-9 px-3 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 transition-colors cursor-pointer"
+                        >
+                          تغيير الملف
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFile(null);
+                            setError('');
+                            if (fileInputRef.current) fileInputRef.current.value = '';
+                          }}
+                          title="إزالة الملف"
+                          className="w-9 h-9 rounded-lg border border-red-200 bg-red-50/50 text-red-600 hover:bg-red-100 flex items-center justify-center transition-colors cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {error && (
+                  <div className="mt-4 p-3.5 bg-red-50 border border-red-200 rounded-xl flex items-center gap-2.5 text-red-700">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <p className="text-xs font-semibold">{error}</p>
+                  </div>
+                )}
+
+                  {file && isProcessing && (
+                    <div className="mt-5 p-4 rounded-xl bg-teal-50/70 border border-teal-200 flex items-center justify-center gap-3 text-[#1A4D4F]">
+                      <span className="w-5 h-5 rounded-full border-2 border-[#1A4D4F] border-t-transparent animate-spin shrink-0" />
+                      <span className="text-sm font-bold">
+                        جاري استخراج الصور وقراءة بيانات السيرة الذاتية بالتوازي...
+                      </span>
                     </div>
                   )}
 
-                  {file && (
-                    <div className="mt-6 text-right">
+                  {file && !isProcessing && error && (
+                    <div className="mt-5 flex items-center justify-end">
                       <button
-                        onClick={handleFileUpload}
-                        disabled={isProcessing}
-                        className="inline-flex items-center px-6 py-3 border border-transparent text-base font-medium rounded-lg shadow-md text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-300"
+                        type="button"
+                        onClick={() => handleFileUpload()}
+                        className="inline-flex items-center gap-2 h-11 px-6 rounded-xl bg-[#1A4D4F] text-white text-sm font-bold hover:bg-[#164044] transition-all shadow-sm cursor-pointer"
                       >
-                        {isProcessing ? (
-                          <>
-                            <svg
-                              className="animate-spin -mr-2 ml-3 h-5 w-5 text-white"
-                              xmlns="http://www.w3.org/2000/svg"
-                              fill="none"
-                              viewBox="0 0 24 24"
-                              aria-hidden="true"
-                            >
-                              <circle
-                                className="opacity-25"
-                                cx="12"
-                                cy="12"
-                                r="10"
-                                stroke="currentColor"
-                                strokeWidth="4"
-                              ></circle>
-                              <path
-                                className="opacity-75"
-                                fill="currentColor"
-                                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                              ></path>
-                            </svg>
-                            جاري المعالجة...
-                          </>
-                        ) : (
-                          'استخراج الصور'
-                        )}
+                        <span>إعادة المحاولة</span>
                       </button>
                     </div>
                   )}
-                </div>
-              )}
+              </div>
 
-              {/* Step 2: Image Selection */}
-              {currentStep === 'select-images' && processingResult && (
-                <div className="mb-10">
-                  <h2 className="text-xl font-semibold text-gray-900 mb-5 text-right">
-                    الخطوة 2: اختيار ورفع الصور
-                  </h2>
-                  <p className="text-sm text-gray-600 mb-6 text-right">
-                    تم استخراج {processingResult.extractedImages.length} صورة من الملف. يرجى اختيار الصورة الشخصية (إلزامي) والصورة بالطول (اختياري). سيتم رفع الصور تلقائياً  بعد التأكيد:
-                  </p>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                    {/* Profile Image Selection */}
-                    <div>
-                      <h3 className="text-lg font-medium text-gray-900 mb-4 text-right">
-                        الصورة الشخصية <span className="text-sm text-red-500 font-normal">(إلزامي)</span>
-                      </h3>
-                      <div className="grid grid-cols-2 gap-4">
-                        {processingResult.extractedImages.map((imageUrl, index) => (
-                          <div
-                            key={`profile-${index}`}
-                            className={`relative border-2 rounded-lg overflow-hidden cursor-pointer transition-all duration-300 ${
-                              selectedProfileImage === imageUrl
-                                ? 'border-indigo-500 ring-2 ring-indigo-200'
-                                : 'border-gray-200 hover:border-indigo-300'
-                            }`}
-                            onClick={() => handleProfileImageSelect(imageUrl)}
-                            role="button"
-                            aria-label={`Select profile image ${index + 1}`}
-                          >
-                            <img
-                              src={imageUrl}
-                              alt={`صورة شخصية ${index + 1}`}
-                              className="w-full h-40 object-cover"
-                            />
-                            <div className="absolute top-3 right-3">
-                              {selectedProfileImage === imageUrl ? (
-                                <div className="w-7 h-7 bg-indigo-500 rounded-full flex items-center justify-center">
-                                  <svg
-                                    className="w-5 h-5 text-white"
-                                    fill="currentColor"
-                                    viewBox="0 0 20 20"
-                                    aria-hidden="true"
-                                  >
-                                    <path
-                                      fillRule="evenodd"
-                                      d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
-                                      clipRule="evenodd"
-                                    />
-                                  </svg>
-                                </div>
-                              ) : (
-                                <div className="w-7 h-7 bg-white rounded-full border-2 border-gray-300"></div>
-                              )}
-                            </div>
-                          </div>
-                        ))}
+              {/* Left Compact Smart Guide Card */}
+              <div className="lg:col-span-4 bg-white rounded-2xl border border-gray-200 shadow-xs p-5 space-y-4">
+                <h3 className="text-sm font-bold text-gray-900 border-b border-gray-100 pb-3">
+                  كيف تعمل الإضافة الذكية؟
+                </h3>
+                <div className="space-y-3.5">
+                  {[
+                    {
+                      num: '1',
+                      title: 'ارفع ملف السيرة الذاتية',
+                      desc: 'ملف PDF أو صورة واضحة للسيرة الذاتية الواردة من المكتب الخارجي.',
+                    },
+                    {
+                      num: '2',
+                      title: 'اختر الصورة الشخصية والطولية',
+                      desc: 'يعرض لك النظام الصور المستخرجة لتحديد صورة البروفايل وصورة الطول بضغطة.',
+                    },
+                    {
+                      num: '3',
+                      title: 'راجع البيانات واحفظ فوراً',
+                      desc: 'يقرأ الذكاء الاصطناعي الاسم، الجواز، الجنسية، الراتب، والمهارات مع إمكانية تعديل أي حقل قبل الحفظ.',
+                    },
+                  ].map((item) => (
+                    <div key={item.num} className="flex items-start gap-3">
+                      <span className="w-6 h-6 rounded-lg bg-[#1A4D4F]/10 text-[#1A4D4F] text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                        {item.num}
+                      </span>
+                      <div>
+                        <div className="text-xs font-bold text-gray-800">{item.title}</div>
+                        <p className="text-[11px] text-gray-500 mt-0.5 leading-relaxed">{item.desc}</p>
                       </div>
                     </div>
+                  ))}
+                </div>
+                <div className="p-3 rounded-xl bg-teal-50/70 border border-teal-100 text-[11px] text-[#1A4D4F] leading-relaxed">
+                  <strong>نصيحة:</strong> كلما كانت السيرة الذاتية بصيغة PDF أصلية (وليست صورة مشوّشة)، زادت دقة استخراج رقم الجواز وتواريخه إلى 99%.
+                </div>
+              </div>
+            </div>
+          )}
 
-                    {/* Full Image Selection */}
-                    <div>
-                      <h3 className="text-lg font-medium text-gray-900 mb-4 text-right">
-                        الصورة بالطول <span className="text-sm text-gray-500 font-normal">(اختياري)</span>
-                      </h3>
-                      <div className="grid grid-cols-2 gap-4">
-                        {processingResult.extractedImages.map((imageUrl, index) => (
-                          <div
-                            key={`full-${index}`}
-                            className={`relative border-2 rounded-lg overflow-hidden cursor-pointer transition-all duration-300 ${
-                              selectedFullImage === imageUrl
-                                ? 'border-indigo-500 ring-2 ring-indigo-200'
-                                : 'border-gray-200 hover:border-indigo-300'
-                            }`}
-                            onClick={() => handleFullImageSelect(imageUrl)}
-                            role="button"
-                            aria-label={`Select full image ${index + 1}`}
-                          >
-                            <img
-                              src={imageUrl}
-                              alt={`صورة بالطول ${index + 1}`}
-                              className="w-full h-40 object-cover"
-                            />
-                            <div className="absolute top-3 right-3">
-                              {selectedFullImage === imageUrl ? (
-                                <div className="w-7 h-7 bg-indigo-500 rounded-full flex items-center justify-center">
-                                  <svg
-                                    className="w-5 h-5 text-white"
-                                    fill="currentColor"
-                                    viewBox="0 0 20 20"
-                                    aria-hidden="true"
-                                  >
-                                    <path
-                                      fillRule="evenodd"
-                                      d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
-                                      clipRule="evenodd"
-                                    />
-                                  </svg>
-                                </div>
-                              ) : (
-                                <div className="w-7 h-7 bg-white rounded-full border-2 border-gray-300"></div>
-                              )}
-                            </div>
-                          </div>
-                        ))}
+          {/* Step 2: Image Selection Studio */}
+          {currentStep === 'select-images' && processingResult && (
+            <div className="space-y-5">
+              {/* Live Selected Preview Bar */}
+              <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-5 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h2 className="text-base font-bold text-gray-900">
+                      اختيار صور العاملة ({processingResult.extractedImages.length} صورة مستخرجة)
+                    </h2>
+                    {bgGeminiStatus === 'running' && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-[#1A4D4F] text-[11px] font-bold">
+                        <span className="w-2.5 h-2.5 rounded-full border-2 border-[#1A4D4F] border-t-transparent animate-spin" />
+                        <span>جاري استخراج البيانات بالخلفية...</span>
+                      </span>
+                    )}
+                    {bgGeminiStatus === 'done' && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold">
+                        <Check className="w-3 h-3" />
+                        <span>البيانات جاهزة للمراجعة</span>
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    اختر الصورة الشخصية (إلزامي) والصورة بالطول (اختياري) ثم اضغط التالي للانتقال فوراً لمراجعة الملف
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-gray-50 border border-gray-200">
+                    {selectedProfileImage ? (
+                      <img src={selectedProfileImage} alt="الصورة الشخصية" className="w-9 h-9 rounded-lg object-cover border border-[#1A4D4F]/30" />
+                    ) : (
+                      <div className="w-9 h-9 rounded-lg bg-gray-200/70 flex items-center justify-center text-gray-400">
+                        <ImageIcon className="w-4 h-4" />
+                      </div>
+                    )}
+                    <div className="text-right">
+                      <div className="text-[11px] font-bold text-gray-800">الشخصية</div>
+                      <div className={`text-[10px] font-semibold ${selectedProfileImage ? 'text-emerald-600' : 'text-red-500'}`}>
+                        {selectedProfileImage ? 'تم الاختيار' : 'مطلوبة'}
                       </div>
                     </div>
                   </div>
+                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-gray-50 border border-gray-200">
+                    {selectedFullImage ? (
+                      <img src={selectedFullImage} alt="الصورة بالطول" className="w-9 h-9 rounded-lg object-cover border border-[#1A4D4F]/30" />
+                    ) : (
+                      <div className="w-9 h-9 rounded-lg bg-gray-200/70 flex items-center justify-center text-gray-400">
+                        <ImageIcon className="w-4 h-4" />
+                      </div>
+                    )}
+                    <div className="text-right">
+                      <div className="text-[11px] font-bold text-gray-800">بالطول</div>
+                      <div className={`text-[10px] font-semibold ${selectedFullImage ? 'text-emerald-600' : 'text-gray-400'}`}>
+                        {selectedFullImage ? 'تم الاختيار' : 'اختيارية'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
 
-                  {error && (
-                    <div className="mt-4 p-4 bg-red-50 border border-red-200 rounded-lg">
-                      <p className="text-sm text-red-600">{error}</p>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                {/* Profile Image Selection */}
+                <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-5">
+                  <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
+                    <h3 className="text-sm font-bold text-gray-900">الصورة الشخصية</h3>
+                    <span className="px-2 py-0.5 rounded-md bg-red-50 text-red-600 border border-red-200 text-[11px] font-bold">
+                      إلزامي
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {processingResult.extractedImages.map((imageUrl, index) => {
+                      const active = selectedProfileImage === imageUrl;
+                      return (
+                        <div
+                          key={`profile-${index}`}
+                          className={`relative border-2 rounded-xl overflow-hidden cursor-pointer transition-all duration-200 bg-gray-50 ${
+                            active
+                              ? 'border-[#1A4D4F] ring-2 ring-[#1A4D4F]/25 shadow-sm'
+                              : 'border-gray-200 hover:border-[#1A4D4F]/50'
+                          }`}
+                          onClick={() => handleProfileImageSelect(imageUrl)}
+                          role="button"
+                          aria-label={`Select profile image ${index + 1}`}
+                        >
+                          <img
+                            src={imageUrl}
+                            alt={`صورة شخصية ${index + 1}`}
+                            className="w-full h-40 object-cover"
+                          />
+                          <div className="absolute top-2 right-2">
+                            {active ? (
+                              <div className="w-6 h-6 bg-[#1A4D4F] rounded-full flex items-center justify-center shadow-sm">
+                                <Check className="w-3.5 h-3.5 text-white" />
+                              </div>
+                            ) : (
+                              <div className="w-6 h-6 bg-white/90 rounded-full border border-gray-300 shadow-2xs" />
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Full Image Selection */}
+                <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-5">
+                  <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
+                    <h3 className="text-sm font-bold text-gray-900">الصورة بالطول</h3>
+                    <span className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-600 text-[11px] font-semibold">
+                      اختياري
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {processingResult.extractedImages.map((imageUrl, index) => {
+                      const active = selectedFullImage === imageUrl;
+                      return (
+                        <div
+                          key={`full-${index}`}
+                          className={`relative border-2 rounded-xl overflow-hidden cursor-pointer transition-all duration-200 bg-gray-50 ${
+                            active
+                              ? 'border-[#1A4D4F] ring-2 ring-[#1A4D4F]/25 shadow-sm'
+                              : 'border-gray-200 hover:border-[#1A4D4F]/50'
+                          }`}
+                          onClick={() => handleFullImageSelect(imageUrl)}
+                          role="button"
+                          aria-label={`Select full image ${index + 1}`}
+                        >
+                          <img
+                            src={imageUrl}
+                            alt={`صورة بالطول ${index + 1}`}
+                            className="w-full h-40 object-cover"
+                          />
+                          <div className="absolute top-2 right-2">
+                            {active ? (
+                              <div className="w-6 h-6 bg-[#1A4D4F] rounded-full flex items-center justify-center shadow-sm">
+                                <Check className="w-3.5 h-3.5 text-white" />
+                              </div>
+                            ) : (
+                              <div className="w-6 h-6 bg-white/90 rounded-full border border-gray-300 shadow-2xs" />
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {error && (
+                <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl flex items-center gap-2.5 text-red-700">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <p className="text-xs font-semibold">{error}</p>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={handleImageSelection}
+                  disabled={!selectedProfileImage || isUploadingImages}
+                  className="inline-flex items-center gap-2 h-11 px-7 rounded-xl bg-[#1A4D4F] text-white text-sm font-bold hover:bg-[#164044] disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm cursor-pointer"
+                >
+                  {isUploadingImages ? (
+                    <>
+                      <span className="w-4 h-4 rounded-full border-2 border-white border-t-transparent animate-spin" />
+                      <span>جاري رفع الصور وبدء التحليل...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>التالي: تأكيد الصور واستخراج البيانات</span>
+                      <ArrowRight className="w-4 h-4 rotate-180" />
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Step 3: Live AI Data Extraction */}
+          {currentStep === 'extract-data' && (
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-8 text-center">
+              <div className="max-w-lg mx-auto">
+                <div className="flex items-center justify-center gap-4 mb-6">
+                  {selectedProfileImage && (
+                    <div className="text-center">
+                      <img
+                        src={selectedProfileImage}
+                        alt="الصورة الشخصية"
+                        className="w-20 h-20 object-cover rounded-xl border-2 border-[#1A4D4F]/30 shadow-xs mx-auto"
+                      />
+                      <span className="text-[11px] text-gray-500 mt-1 block">الصورة الشخصية</span>
                     </div>
                   )}
+                  {selectedFullImage && (
+                    <div className="text-center">
+                      <img
+                        src={selectedFullImage}
+                        alt="الصورة بالطول"
+                        className="w-20 h-20 object-cover rounded-xl border-2 border-[#1A4D4F]/30 shadow-xs mx-auto"
+                      />
+                      <span className="text-[11px] text-gray-500 mt-1 block">الصورة بالطول</span>
+                    </div>
+                  )}
+                </div>
 
-                  <div className="mt-6 text-right">
+                {isProcessing ? (
+                  <div className="py-4">
+                    <div className="w-12 h-12 rounded-full border-3 border-[#1A4D4F]/20 border-t-[#1A4D4F] animate-spin mx-auto mb-4" />
+                    <h2 className="text-lg font-bold text-gray-900">
+                      جاري تحليل السيرة الذاتية بالذكاء الاصطناعي...
+                    </h2>
+                    <p className="text-xs text-gray-500 mt-1.5">
+                      يتم الآن قراءة البيانات الشخصية، الجواز، الجنسية، الراتب، والمهارات وتجهيزها للمراجعة
+                    </p>
+                  </div>
+                ) : (
+                  <div className="py-2">
+                    <h2 className="text-lg font-bold text-gray-900">استخراج البيانات بالذكاء الاصطناعي</h2>
+                    <p className="text-xs text-gray-500 mt-1">
+                      تم رفع الصور بنجاح. اضغط أدناه لبدء أو إعادة استخراج البيانات من السيرة الذاتية.
+                    </p>
+                  </div>
+                )}
+
+                {error && (
+                  <div className="mt-4 p-3.5 bg-red-50 border border-red-200 rounded-xl flex items-center justify-center gap-2 text-red-700">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <p className="text-xs font-semibold">{error}</p>
+                  </div>
+                )}
+
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => handleDataExtraction()}
+                    disabled={isProcessing}
+                    className="inline-flex items-center gap-2 h-10 px-6 rounded-xl bg-[#1A4D4F] text-white text-xs font-bold hover:bg-[#164044] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  >
+                    {isProcessing ? 'جاري الاستخراج...' : 'استخراج البيانات الآن'}
+                  </button>
+
+                  {processingResult && processingResult.geminiData && Object.keys(processingResult.geminiData.jsonResponse || {}).length > 0 && (
                     <button
-                      onClick={handleImageSelection}
-                      disabled={!selectedProfileImage || isUploadingImages}
-                      className="inline-flex items-center px-6 py-3 border border-transparent text-base font-medium rounded-lg shadow-md text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-300"
+                      type="button"
+                      onClick={() => setCurrentStep('save')}
+                      className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 transition-colors cursor-pointer"
                     >
-                      {isUploadingImages ? (
-                        <>
-                          <svg
-                            className="animate-spin -mr-2 ml-3 h-5 w-5 text-white"
-                            xmlns="http://www.w3.org/2000/svg"
-                            fill="none"
-                            viewBox="0 0 24 24"
-                            aria-hidden="true"
-                          >
-                            <circle
-                              className="opacity-25"
-                              cx="12"
-                              cy="12"
-                              r="10"
-                              stroke="currentColor"
-                              strokeWidth="4"
-                            ></circle>
-                            <path
-                              className="opacity-75"
-                              fill="currentColor"
-                              d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                            ></path>
-                          </svg>
-                          جاري رفع الصور...
-                        </>
-                      ) : (
-                        'تأكيد ورفع الصور'
-                      )}
+                      <span>التالي: مراجعة وحفظ البيانات</span>
                     </button>
-                    
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setCurrentStep('select-images')}
+                    className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl border border-gray-300 bg-white text-xs font-bold text-gray-700 hover:bg-gray-50 transition-colors cursor-pointer"
+                  >
+                    <span>السابق: اختيار الصور</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Step 4: Review & Save Studio */}
+          {currentStep === 'save' && processingResult && processingResult.geminiData && processingResult.geminiData.jsonResponse && (
+            <div className="space-y-4">
+              {saveMessage && (
+                <div className="p-5 bg-emerald-50 border border-emerald-300 rounded-2xl shadow-2xs flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                      <CheckCircle2 className="w-5 h-5" />
+                    </div>
+                    <div className="text-right">
+                      <p className="text-sm font-bold text-emerald-950">{saveMessage}</p>
+                      <p className="text-xs text-emerald-700 mt-0.5">
+                        تمت إضافتها وترتيبها تلقائياً بعد المعتمدات بانتظار الاعتماد.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    {savedHomemaidId && (
+                      <button
+                        type="button"
+                        onClick={() => router.push(`/admin/homemaidinfo?id=${savedHomemaidId}`)}
+                        className="inline-flex items-center gap-1.5 h-10 px-5 rounded-xl bg-[#1A4D4F] text-white text-xs font-bold hover:bg-[#164044] transition-colors shadow-xs cursor-pointer"
+                      >
+                        <span>فتح ملف العاملة الآن</span>
+                      </button>
+                    )}
                     <button
-                      onClick={() => setCurrentStep('upload')}
-                      className="inline-flex items-center px-6 py-3 border border-gray-300 text-base font-medium rounded-lg shadow-sm text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition-all duration-300 mr-3"
+                      type="button"
+                      onClick={resetForm}
+                      className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl border border-emerald-300 bg-white text-emerald-900 text-xs font-bold hover:bg-emerald-100/60 transition-colors cursor-pointer"
                     >
-                      السابق: رفع ملف جديد
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>إضافة عاملة أخرى</span>
                     </button>
                   </div>
                 </div>
               )}
 
-              {/* Step 3: Data Extraction */}
-              {currentStep === 'extract-data' && (
-                <div className="mb-10">
-                  <h2 className="text-xl font-semibold text-gray-900 mb-5 text-right">
-                    الخطوة 3: استخراج البيانات
-                  </h2>
-                  <p className="text-sm text-gray-600 mb-6 text-right">
-                    تم رفع الصور بنجاح. اضغط على الزر أدناه لاستخراج البيانات من الملف .
-                  </p>
+              {/* Top Error Banner (immediately visible & dismissible) */}
+              {error && (
+                <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl flex items-center justify-between gap-3 text-red-700 shadow-2xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <p className="text-xs font-bold">{error}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setError('')}
+                    title="إغلاق التنبيه"
+                    className="p-1 rounded-md text-red-500 hover:bg-red-100 transition-colors cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
 
-                  <div className="bg-gray-50 rounded-xl p-6 mb-6">
-                    <h3 className="text-lg font-medium text-gray-900 mb-3 text-right">
-                      الصور المختارة:
-                    </h3>
-                    <div className="flex space-x-6 justify-end">
-                      <div className="text-center">
-                        <p className="text-sm text-gray-600 mb-2">الصورة الشخصية</p>
+              {/* 2-Column Studio: Sticky Right Photos/Notes Sidebar + Left Grouped Cards */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                {/* Right Sticky Sidebar: Photos & Notes */}
+                <div className="lg:col-span-3 lg:sticky lg:top-5 space-y-4">
+                  {/* Photos Card */}
+                  <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-4 space-y-3.5">
+                    <div className="flex items-center justify-between pb-2.5 border-b border-gray-100">
+                      <h3 className="text-sm font-bold text-gray-900">صور العاملة</h3>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentStep('select-images')}
+                        className="text-[11px] font-bold text-[#1A4D4F] hover:underline cursor-pointer"
+                      >
+                        تغيير الصور
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 lg:grid-cols-1 gap-3">
+                      <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-2.5">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-xs font-bold text-gray-700">الصورة الشخصية</span>
+                          {uploadedImageUrls[0] && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                              <Check className="w-2.5 h-2.5" /> مرفوعة
+                            </span>
+                          )}
+                        </div>
                         <img
-                          src={selectedProfileImage}
+                          src={uploadedImageUrls[0] || selectedProfileImage}
                           alt="الصورة الشخصية"
-                          className="w-24 h-24 object-cover rounded-lg shadow-sm"
+                          className="w-full h-64 object-cover object-top rounded-lg border border-gray-200 bg-white"
                         />
                       </div>
-                      {selectedFullImage && (
-                        <div className="text-center">
-                          <p className="text-sm text-gray-600 mb-2">الصورة بالطول</p>
+                      {(uploadedImageUrls[1] || selectedFullImage) && (
+                        <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-2.5">
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-xs font-bold text-gray-700">الصورة بالطول</span>
+                            {uploadedImageUrls[1] && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                <Check className="w-2.5 h-2.5" /> مرفوعة
+                              </span>
+                            )}
+                          </div>
                           <img
-                            src={selectedFullImage}
+                            src={uploadedImageUrls[1] || selectedFullImage}
                             alt="الصورة بالطول"
-                            className="w-24 h-24 object-cover rounded-lg shadow-sm"
+                            className="w-full h-[420px] object-contain rounded-lg border border-gray-200 bg-white"
                           />
                         </div>
                       )}
                     </div>
                   </div>
-
-                  {error && (
-                    <div className="mt-4 p-4 bg-red-50 border border-red-200 rounded-lg">
-                      <p className="text-sm text-red-600">{error}</p>
-                    </div>
-                  )}
-
-                  <div className="mt-6 text-right">
-                    <button
-                      onClick={() => handleDataExtraction()}
-                      disabled={isProcessing}
-                      className="inline-flex items-center px-6 py-3 border border-transparent text-base font-medium rounded-lg shadow-md text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-300"
-                    >
-                      {isProcessing ? (
-                        <>
-                          <svg
-                            className="animate-spin -mr-2 ml-3 h-5 w-5 text-white"
-                            xmlns="http://www.w3.org/2000/svg"
-                            fill="none"
-                            viewBox="0 0 24 24"
-                            aria-hidden="true"
-                          >
-                            <circle
-                              className="opacity-25"
-                              cx="12"
-                              cy="12"
-                              r="10"
-                              stroke="currentColor"
-                              strokeWidth="4"
-                            ></circle>
-                            <path
-                              className="opacity-75"
-                              fill="currentColor"
-                              d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                            ></path>
-                          </svg>
-                          جاري استخراج البيانات...
-                        </>
-                      ) : (
-                        'استخراج البيانات'
-                      )}
-                    </button>
-                    
-                    {processingResult && processingResult.geminiData && (
-                      <button
-                        onClick={() => setCurrentStep('save')}
-                        className="inline-flex items-center px-6 py-3 border border-transparent text-base font-medium rounded-lg shadow-md text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-all duration-300 mr-3"
-                      >
-                        التالي: حفظ البيانات
-                      </button>
-                    )}
-                    
-                    <button
-                      onClick={() => setCurrentStep('select-images')}
-                      className="inline-flex items-center px-6 py-3 border border-gray-300 text-base font-medium rounded-lg shadow-sm text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition-all duration-300"
-                    >
-                      السابق: اختيار الصور
-                    </button>
-                  </div>
                 </div>
-              )}
 
-              {/* Step 4: Save Data */}
-              {currentStep === 'save' && processingResult && processingResult.geminiData && processingResult.geminiData.jsonResponse && (
-                <div className="mb-10">
-                  <h2 className="text-xl font-semibold text-gray-900 mb-5 text-right">
-                    الخطوة 4: حفظ البيانات
-                  </h2>
-
-                  {/* Model Information and Retry Button */}
-                  <div className="mb-6">
-                    <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-4">
-                      <div className="flex justify-between items-center">
-                        <div className="text-right">
-                          <p className="text-sm font-medium text-blue-900">
-                            النموذج المستخدم: {currentModel}
-                          </p>
-                          <p className="text-xs text-blue-600 mt-1">
-                            تم استخراج البيانات بنجاح باستخدام {currentModel}
-                          </p>
-                        </div>
-                        <button
-                          onClick={handleProModelRetry}
-                          disabled={isRetryingWithPro || currentModel === 'gemini-2.0-flash-exp'}
-                          className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-lg shadow-sm text-white bg-purple-600 hover:bg-purple-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-purple-500 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-300"
-                        >
-                          {isRetryingWithPro ? (
-                            <>
-                              <svg
-                                className="animate-spin -mr-1 ml-2 h-4 w-4 text-white"
-                                xmlns="http://www.w3.org/2000/svg"
-                                fill="none"
-                                viewBox="0 0 24 24"
-                                aria-hidden="true"
-                              >
-                                <circle
-                                  className="opacity-25"
-                                  cx="12"
-                                  cy="12"
-                                  r="10"
-                                  stroke="currentColor"
-                                  strokeWidth="4"
-                                ></circle>
-                                <path
-                                  className="opacity-75"
-                                  fill="currentColor"
-                                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                                ></path>
-                              </svg>
-                              جاري المحاولة...
-                            </>
-                          ) : currentModel === 'gemini-2.0-flash-exp' ? (
-                            'تم استخدام النموذج الأحدث'
-                          ) : (
-                            'جرب بالنموذج الأحدث (Pro)'
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Office Validation Warning */}
-                  {invalidOffice && (
-                    <div className="mb-6">
-                      <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-6 shadow-sm">
-                        <div className="flex items-start">
-                          <div className="flex-shrink-0">
-                            <svg className="h-6 w-6 text-yellow-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                            </svg>
-                          </div>
-                          <div className="mr-3 flex-1">
-                            <h3 className="text-lg font-medium text-yellow-800 mb-2 text-right">
-                              تحذير: المكتب غير موجود في القائمة
-                            </h3>
-                            <p className="text-sm text-yellow-700 mb-4 text-right">
-                              المكتب المستخرج: <span className="font-semibold">{invalidOffice.value}</span> غير موجود في قاعدة البيانات. يرجى اختيار مكتب صحيح من القائمة أدناه في قسم "اختر المكتب".
-                            </p>
-                            {selectedNationality && (
-                              <p className="text-sm text-blue-700 mb-2 text-right">
-                                <span className="font-semibold">ملاحظة:</span> تم تصفية المكاتب بناءً على الجنسية المحددة: <span className="font-semibold">{selectedNationality}</span>
-                              </p>
-                            )}
-                            {selectedNationality && filteredOffices.length === 0 && (
-                              <p className="text-sm text-red-700 mb-2 text-right">
-                                <span className="font-semibold">تحذير:</span> لا توجد مكاتب متاحة للجنسية المحددة ({selectedNationality})
-                              </p>
-                            )}
-                          </div>
-                          <button
-                            onClick={() => {
-                              setInvalidOffice(null);
-                              setSelectedOfficeNationality(null);
-                            }}
-                            className="flex-shrink-0 text-yellow-600 hover:text-yellow-800"
-                          >
-                            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                            </svg>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Nationality Validation Warning */}
-                  {(invalidNationality || selectedNationality) && (
-                    <div className="mb-6">
-                      <div className={`border rounded-xl p-6 shadow-sm ${invalidNationality ? 'bg-yellow-50 border-yellow-200' : 'bg-green-50 border-green-200'}`}>
-                        <div className="flex items-start">
-                          <div className="flex-shrink-0">
-                            {invalidNationality ? (
-                              <svg className="h-6 w-6 text-yellow-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                              </svg>
-                            ) : (
-                              <svg className="h-6 w-6 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                              </svg>
-                            )}
-                          </div>
-                          <div className="mr-3 flex-1">
-                            {invalidNationality ? (
-                              <>
-                                <h3 className="text-lg font-medium text-yellow-800 mb-2 text-right">
-                                  {invalidNationality.value === 'غير متوفرة' ? 'تنبيه: الجنسية غير متوفرة في السيرة الذاتية' : 'تحذير: الجنسية غير موجودة في القائمة'}
-                                </h3>
-                                <p className="text-sm text-yellow-700 mb-4 text-right">
-                                  {invalidNationality.value === 'غير متوفرة' 
-                                    ? 'لم يتمكن الذكاء الصناعي من استخراج الجنسية. يرجى اختيار الجنسية يدوياً من القائمة أدناه.'
-                                    : <>الجنسية المستخرجة: <span className="font-semibold">{invalidNationality.value}</span> غير موجودة في قاعدة البيانات. يرجى اختيار جنسية صحيحة من القائمة أدناه.</>}
-                                </p>
-                              </>
-                            ) : (
-                              <h3 className="text-lg font-medium text-green-800 mb-2 text-right">
-                                الجنسية المختارة: <span className="font-semibold">{selectedNationality}</span>
-                              </h3>
-                            )}
-                            <div className="mt-4">
-                              <label className="block text-sm font-medium text-yellow-800 mb-2 text-right">
-                                اختر الجنسية:
-                              </label>
-                              <select
-                                dir="rtl"
-                                onChange={(e) => handleNationalitySelection(e.target.value)}
-                                value={selectedNationality || ''}
-                                className="w-full  py-2 border border-yellow-300 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:border-yellow-500 text-right"
-                              >
-                                <option value="">-- اختر جنسية من القائمة --</option>
-                                {nationalities.map((nationality) => (
-                                  <option key={nationality.id} value={nationality.Country || ''}>
-                                    {nationality.Country}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          </div>
-                          {invalidNationality && (
-                            <button
-                              onClick={() => setInvalidNationality(null)}
-                              className="flex-shrink-0 text-yellow-600 hover:text-yellow-800"
-                            >
-                              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                              </svg>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Office Selection - يظهر فوق البيانات المستخرجة */}
-                  <div className="mb-6 bg-indigo-50 border border-indigo-200 rounded-xl p-6 shadow-sm">
-                    <h3 className="text-lg font-medium text-gray-900 mb-4 text-right">
-                      اختر المكتب
-                    </h3>
-                    <div className="mb-4">
-                      <label className="block text-sm font-medium text-gray-700 mb-2 text-right">
-                        المكتب:
-                      </label>
-                      <select
-                        dir="rtl"
-                        onChange={(e) => {
-                          if (e.target.value && processingResult) {
-                            const updatedData = { ...processingResult.geminiData.jsonResponse };
-                            updatedData.company_name = e.target.value;
-                            updatedData.CompanyName = e.target.value;
-                            updatedData.office_name = e.target.value;
-                            updatedData.OfficeName = e.target.value;
-                            setProcessingResult({
-                              ...processingResult,
-                              geminiData: { jsonResponse: updatedData }
-                            });
-                            setInvalidOffice(null);
-                          }
-                        }}
-                        value={processingResult?.geminiData?.jsonResponse?.company_name || 
-                               processingResult?.geminiData?.jsonResponse?.CompanyName || 
-                               processingResult?.geminiData?.jsonResponse?.office_name || 
-                               processingResult?.geminiData?.jsonResponse?.OfficeName || ''}
-                        className="w-full  py-2 border border-gray-300 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-right bg-white"
-                      >
-                        <option value="">-- اختر مكتب من القائمة --</option>
-                        {filteredOffices.length > 0 ? (
-                          filteredOffices.map((office) => (
-                            <option key={office.id} value={office.office || ''}>
-                              {office.office}
-                            </option>
-                          ))
-                        ) : offices.length > 0 ? (
-                          offices.map((office) => (
-                            <option key={office.id} value={office.office || ''}>
-                              {office.office}
-                            </option>
-                          ))
-                        ) : (
-                          <option value="" disabled>لا توجد مكاتب متاحة</option>
-                        )}
-                      </select>
-                      {selectedNationality && (
-                        <p className="text-xs text-gray-500 mt-2 text-right">
-                          المكاتب المعروضة: {filteredOffices.length > 0 ? `مصفاة حسب الجنسية (${selectedNationality})` : 'جميع المكاتب'}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Extracted Data Display */}
-                  <div className="mb-6">
-                    <h3 className="text-lg font-medium text-gray-900 mb-4 text-right">
-                      البيانات المستخرجة
-                    </h3>
-                    <div className="bg-gray-50 rounded-xl p-6 shadow-sm">
-                      {Object.keys(displayJsonResponse).length > 0 ? (
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-right border-collapse">
-                            <thead>
-                              <tr className="bg-gray-100">
-                                <th className="border border-gray-200 px-4 py-3 font-semibold text-gray-900">
-                                  الحقل
-                                </th>
-                                <th className="border border-gray-200 px-4 py-3 font-semibold text-gray-900">
-                                  القيمة
-                                </th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {(() => {
+                {/* Left Main Workspace: 4 Grouped Field Cards */}
+                <div className="lg:col-span-9 space-y-5">
+                  {Object.keys(displayJsonResponse).length > 0 ? (
+                    (() => {
                                 // عرض البيانات الفعّالة (الحقول المطلوبة موجودة دائماً)
                                 const allEntries = Object.entries(displayJsonResponse);
                                 const expandedEntries: [string, any][] = [];
@@ -3050,11 +3693,7 @@ const handleSave = async () => {
                                     normalizedKey === 'height' ||
                                     normalizedKey === 'children' ||
                                     normalizedKey === 'children_count' ||
-                                    normalizedKey === 'mobile' ||
-                                    normalizedKey === 'phone' ||
                                     normalizedKey === 'salary' ||
-                                    normalizedKey === 'contract_duration' ||
-                                    normalizedKey === 'contractduration' ||
                                     normalizedKey === 'birth_place'
                                   ) {
                                     personalInfo.push([key, value]);
@@ -3117,19 +3756,57 @@ const handleSave = async () => {
                                   personalInfo.push(['gender', '']);
                                 }
 
-                                // تجميع جميع الحقول بالترتيب المطلوب
-                                const orderedEntries: [string, any][] = [
-                                  ...personalInfo,
-                                  ...passportInfo,
-                                  ...educationInfo,
-                                  ...experienceInfo,
-                                  ...skillsInfo,
-                                  ...languagesInfo,
-                                  ...otherInfo
-                                ];
+                                // إدراج الجنسية والمكتب الخارجي بشكل دائم مباشرة بعد الاسم
+                                const currentOfficeVal =
+                                  processingResult?.geminiData?.jsonResponse?.company_name ||
+                                  processingResult?.geminiData?.jsonResponse?.CompanyName ||
+                                  processingResult?.geminiData?.jsonResponse?.office_name ||
+                                  processingResult?.geminiData?.jsonResponse?.OfficeName ||
+                                  '';
+                                const nameIdx = personalInfo.findIndex(([k]) =>
+                                  ['name', 'fullname', 'full_name', 'worker_name'].includes(k.toLowerCase())
+                                );
+                                const insertAt = nameIdx >= 0 ? nameIdx + 1 : 0;
+                                personalInfo.splice(
+                                  insertAt,
+                                  0,
+                                  ['__nationality__', selectedNationality || ''],
+                                  ['__office__', currentOfficeVal]
+                                );
 
-                                return orderedEntries;
-                              })().map(([key, value]) => {
+                                const fieldGroups: Array<{
+                                  id: string;
+                                  title: string;
+                                  colsClass: string;
+                                  entries: [string, any][];
+                                }> = [
+                                  {
+                                    id: 'personal',
+                                    title: 'البيانات الشخصية والمواصفات',
+                                    colsClass: 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3',
+                                    entries: personalInfo,
+                                  },
+                                  {
+                                    id: 'passport',
+                                    title: 'الجواز والتواصل والتعاقد',
+                                    colsClass: 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3',
+                                    entries: [...passportInfo, ...otherInfo],
+                                  },
+                                  {
+                                    id: 'education',
+                                    title: 'التعليم واللغات والخبرة',
+                                    colsClass: 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3',
+                                    entries: [...educationInfo, ...languagesInfo, ...experienceInfo],
+                                  },
+                                  {
+                                    id: 'skills',
+                                    title: 'المهارات',
+                                    colsClass: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4',
+                                    entries: skillsInfo,
+                                  },
+                                ].filter((g) => g.entries.length > 0);
+
+                                const renderFieldTile = ([key, value]: [string, any]) => {
                                 // إذا كان الحقل هو office_name، استخدم company_name إذا كان موجوداً
                                 const displayKey = key === 'office_name' || key === 'OfficeName' 
                                   ? (displayJsonResponse.company_name || displayJsonResponse.CompanyName 
@@ -3377,6 +4054,8 @@ const handleSave = async () => {
                                     'Gender': 'الجنس',
                                     'sex': 'الجنس',
                                     'Sex': 'الجنس',
+                                    '__nationality__': 'الجنسية',
+                                    '__office__': 'المكتب الخارجي',
                                   };
                                   
                                   // البحث عن الترجمة (مع مراعاة الحالة)
@@ -3392,17 +4071,309 @@ const handleSave = async () => {
                                 };
 
                                 const isEmpty = !displayValue || displayValue === 'null' || displayValue === 'undefined' || String(displayValue).trim() === '';
-                                
+                                const rowId =
+                                  key === '__nationality__'
+                                    ? 'required-nationality-row'
+                                    : key === '__office__'
+                                      ? 'required-office-row'
+                                      : undefined;
+
                                 return (
-                                  <tr
+                                  <div
                                     key={key}
-                                    className={`hover:bg-gray-50 transition-all duration-200 group ${isEmpty ? 'bg-yellow-50' : ''}`}
+                                    id={rowId}
+                                    className={`rounded-xl border p-3 transition-colors duration-200 flex flex-col justify-between gap-1.5 min-w-0 ${
+                                      isEditing
+                                        ? 'border-[#1A4D4F] bg-white ring-2 ring-[#1A4D4F]/15'
+                                        : isEmpty
+                                          ? 'border-amber-300 bg-amber-50/45 hover:border-amber-400'
+                                          : 'border-gray-200 bg-gray-50/50 hover:bg-white hover:border-[#1A4D4F]/40'
+                                    }`}
                                   >
-                                    <td className="border border-gray-200 px-4 py-3 font-medium text-gray-900">
-                                      <span>{getDisplayLabel(displayKey)}</span>
-                                    </td>
-                                    <td className="border border-gray-200 px-4 py-3 text-gray-700">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[11px] font-bold text-gray-500">
+                                        {getDisplayLabel(displayKey)}
+                                      </span>
+                                    </div>
+                                    <div className="text-sm font-semibold text-gray-900">
   {isEditing ? (
+    key === '__nationality__' ? (
+      <div className="space-y-2">
+        <div className="relative w-full" dir="rtl">
+          <button
+            type="button"
+            onClick={() => setNatEditMenuOpen((p) => !p)}
+            className="w-full h-9 pr-3 pl-9 border border-gray-300 rounded-lg text-xs bg-white hover:border-[#1A4D4F]/60 focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/25 focus:border-[#1A4D4F] flex items-center gap-2 text-right cursor-pointer"
+          >
+            {editingField?.value ? (
+              <>
+                {getCountryFlagUrl(editingField.value) && (
+                  <img
+                    src={getCountryFlagUrl(editingField.value) || ''}
+                    alt={editingField.value}
+                    className="w-5 h-3.5 object-cover rounded-[2px] border border-gray-200 shrink-0"
+                  />
+                )}
+                <span className="truncate font-semibold text-gray-900">{editingField.value}</span>
+              </>
+            ) : (
+              <span className="text-gray-400">-- اختر الجنسية --</span>
+            )}
+            <ChevronDown
+              className={`w-4 h-4 pointer-events-none text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2 transition-transform ${
+                natEditMenuOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {natEditMenuOpen && (
+            <div className="absolute right-0 top-full mt-1.5 w-full max-h-56 overflow-y-auto bg-white border border-gray-200 rounded-xl shadow-2xl py-1 z-50">
+              {activeOfficeCountries.map(({ country, officeCount }) => {
+                const flagUrl = getCountryFlagUrl(country);
+                const active = editingField?.value === country;
+                return (
+                  <button
+                    key={country}
+                    type="button"
+                    onClick={() => {
+                      setEditingField({ key: '__nationality__', value: country });
+                      setNatEditMenuOpen(false);
+                    }}
+                    className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-teal-50/70 transition-colors cursor-pointer ${
+                      active ? 'bg-teal-50 text-[#1A4D4F] font-bold' : 'text-gray-700'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      {flagUrl && (
+                        <img
+                          src={flagUrl}
+                          alt={country}
+                          className="w-5 h-3.5 object-cover rounded-[2px] border border-gray-200 shrink-0"
+                        />
+                      )}
+                      <span className="truncate">{country}</span>
+                    </span>
+                    {officeCount > 0 && (
+                      <span className="text-[10px] text-gray-400 shrink-0">
+                        {officeCount} {officeCount === 1 ? 'مكتب' : 'مكاتب'}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        <div className="flex items-center justify-end gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              handleNationalitySelection(editingField?.value || '');
+              setError('');
+              setNatEditMenuOpen(false);
+              setEditingField(null);
+            }}
+            className="px-3 py-1 bg-[#1A4D4F] text-white rounded-lg hover:bg-[#164044] text-xs font-semibold transition-colors cursor-pointer"
+          >
+            حفظ
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setNatEditMenuOpen(false);
+              setEditingField(null);
+            }}
+            className="px-3 py-1 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 text-xs font-semibold transition-colors cursor-pointer"
+          >
+            إلغاء
+          </button>
+        </div>
+      </div>
+    ) : key === '__office__' ? (
+      <div className="space-y-2">
+        <div className="relative w-full" dir="rtl">
+          <select
+            value={editingField?.value || ''}
+            onChange={(e) => setEditingField({ key: '__office__', value: e.target.value })}
+            className="w-full appearance-none pr-3 pl-9 py-1.5 border border-gray-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/25 focus:border-[#1A4D4F] text-right bg-white"
+            autoFocus
+          >
+            <option value="">-- اختر المكتب الخارجي --</option>
+            {(filteredOffices.length > 0 ? filteredOffices : offices).map((office) => (
+              <option key={office.id} value={office.office || ''}>
+                {office.office}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="w-4 h-4 pointer-events-none text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+        </div>
+        <div className="flex items-center justify-end gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              if (processingResult) {
+                const val = editingField?.value || '';
+                const updatedData = { ...processingResult.geminiData.jsonResponse };
+                updatedData.company_name = val;
+                updatedData.CompanyName = val;
+                updatedData.office_name = val;
+                updatedData.OfficeName = val;
+                setProcessingResult({
+                  ...processingResult,
+                  geminiData: { jsonResponse: updatedData },
+                });
+                if (val) {
+                  setInvalidOffice(null);
+                  setError('');
+                }
+              }
+              setEditingField(null);
+            }}
+            className="px-3 py-1 bg-[#1A4D4F] text-white rounded-lg hover:bg-[#164044] text-xs font-semibold transition-colors cursor-pointer"
+          >
+            حفظ
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditingField(null)}
+            className="px-3 py-1 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 text-xs font-semibold transition-colors cursor-pointer"
+          >
+            إلغاء
+          </button>
+        </div>
+      </div>
+    ) : (key === 'phone' || key === 'mobile' || key === 'Phone' || key === 'Mobile') ? (
+      (() => {
+        const selectedPrefixEntry =
+          PHONE_COUNTRY_PREFIXES.find((p) => p.dial === phoneDialCode) ||
+          PHONE_COUNTRY_PREFIXES[0];
+        const flagUrl = getCountryFlagUrl(selectedPrefixEntry.country);
+        const savePhoneWithPrefix = () => {
+          const digitsOnly = String(editingField?.value || '').replace(/[^\d]/g, '').replace(/^0+/, '');
+          const combined = digitsOnly ? `${phoneDialCode}${digitsOnly}` : '';
+          if (processingResult) {
+            const updatedData = { ...processingResult.geminiData.jsonResponse };
+            updatedData[key] = combined;
+            setProcessingResult({
+              ...processingResult,
+              geminiData: { jsonResponse: updatedData },
+            });
+          }
+          setError('');
+          setPhoneDialMenuOpen(false);
+          setEditingField(null);
+        };
+        return (
+          <div className="space-y-2">
+            <div
+              className="relative flex items-center h-9 rounded-lg border border-gray-300 bg-white focus-within:ring-2 focus-within:ring-[#1A4D4F]/20 focus-within:border-[#1A4D4F]"
+              dir="ltr"
+            >
+              <div className="relative h-full shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPhoneDialMenuOpen((p) => !p)}
+                  title="تغيير بادئة الدولة"
+                  className="flex items-center gap-1.5 h-full px-2.5 bg-gray-50 hover:bg-gray-100 border-r border-gray-200 rounded-l-lg transition-colors cursor-pointer"
+                >
+                  {flagUrl && (
+                    <img
+                      src={flagUrl}
+                      alt={selectedPrefixEntry.country}
+                      className="w-5 h-3.5 object-cover rounded-[2px] border border-gray-200 shrink-0"
+                    />
+                  )}
+                  <span className="text-xs font-bold text-gray-800 tabular-nums">{phoneDialCode}</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-gray-400 transition-transform ${
+                      phoneDialMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {phoneDialMenuOpen && (
+                  <div
+                    dir="rtl"
+                    className="absolute left-0 top-full mt-1.5 w-56 max-h-60 overflow-y-auto bg-white border border-gray-200 rounded-xl shadow-2xl py-1 z-50"
+                  >
+                    {PHONE_COUNTRY_PREFIXES.map((p) => {
+                      const optFlag = getCountryFlagUrl(p.country);
+                      const isActive = p.dial === phoneDialCode;
+                      return (
+                        <button
+                          key={p.dial}
+                          type="button"
+                          onClick={() => {
+                            setPhoneDialCode(p.dial);
+                            setPhoneDialMenuOpen(false);
+                          }}
+                          className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-teal-50/70 transition-colors cursor-pointer ${
+                            isActive ? 'bg-teal-50 text-[#1A4D4F] font-bold' : 'text-gray-700'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            {optFlag && (
+                              <img
+                                src={optFlag}
+                                alt={p.country}
+                                className="w-5 h-3.5 object-cover rounded-[2px] border border-gray-200 shrink-0"
+                              />
+                            )}
+                            <span className="truncate">{p.label.split(' ')[0]}</span>
+                          </span>
+                          <span className="text-[11px] font-bold text-gray-500 tabular-nums shrink-0" dir="ltr">
+                            {p.dial}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              <input
+                type="tel"
+                inputMode="numeric"
+                dir="ltr"
+                value={editingField?.value ?? ''}
+                onChange={(e) => {
+                  const cleaned = e.target.value.replace(/[^\d\s-]/g, '');
+                  setEditingField((prev) => (prev ? { ...prev, value: cleaned } : prev));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    savePhoneWithPrefix();
+                  }
+                }}
+                placeholder="7XXXXXXXX"
+                autoFocus
+                style={{ border: 'none', boxShadow: 'none', outline: 'none' }}
+                className="flex-1 min-w-0 h-full px-2.5 text-xs font-semibold tabular-nums bg-transparent text-gray-900 rounded-r-lg"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={savePhoneWithPrefix}
+                className="px-3 py-1 bg-[#1A4D4F] text-white rounded-lg hover:bg-[#164044] text-xs font-semibold transition-colors cursor-pointer"
+              >
+                حفظ
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPhoneDialMenuOpen(false);
+                  setEditingField(null);
+                }}
+                className="px-3 py-1 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 text-xs font-semibold transition-colors cursor-pointer"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        );
+      })()
+    ) :
     // ---------------------------------------------------------
     // 0. تعديل الجنس (Gender)
     // ---------------------------------------------------------
@@ -3416,7 +4387,7 @@ const handleSave = async () => {
               MozAppearance: 'none',
               appearance: 'none',
             }}
-            className="w-full px-3 py-2 pr-3 pl-9 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-right bg-white"
+            className="w-full px-3 py-2 pr-3 pl-9 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/25 focus:border-[#1A4D4F] text-right bg-white"
             dir="rtl"
             value={editingField?.value ?? ''}
             onChange={(e) =>
@@ -3464,7 +4435,7 @@ const handleSave = async () => {
               MozAppearance: 'none', 
               appearance: 'none' 
             }}
-            className="w-full px-3 py-2 pl-8 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-right bg-white"
+            className="w-full px-3 py-2 pl-8 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/25 focus:border-[#1A4D4F] text-right bg-white"
             value={editingField?.value ?? ''}
             onChange={(e) =>
               setEditingField((prev) =>
@@ -3514,7 +4485,7 @@ const handleSave = async () => {
               MozAppearance: 'none', 
               appearance: 'none' 
             }}
-            className="w-full px-3 py-2 pl-8 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-right bg-white"
+            className="w-full px-3 py-2 pl-8 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/25 focus:border-[#1A4D4F] text-right bg-white"
             value={editingField?.value ?? ''}
             onChange={(e) =>
               setEditingField((prev) =>
@@ -3564,7 +4535,7 @@ const handleSave = async () => {
               MozAppearance: 'none', 
               appearance: 'none' 
             }}
-            className="w-full px-3 py-2 pl-8 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-right bg-white"
+            className="w-full px-3 py-2 pl-8 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/25 focus:border-[#1A4D4F] text-right bg-white"
             value={editingField?.value ?? ''}
             onChange={(e) =>
               setEditingField((prev) =>
@@ -3614,7 +4585,7 @@ const handleSave = async () => {
               MozAppearance: 'none', 
               appearance: 'none' 
             }}
-            className="w-full px-3 py-2 pl-8 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-right bg-white"
+            className="w-full px-3 py-2 pl-8 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/25 focus:border-[#1A4D4F] text-right bg-white"
             value={editingField?.value ?? ''}
             onChange={(e) =>
               setEditingField((prev) =>
@@ -3664,7 +4635,7 @@ const handleSave = async () => {
               MozAppearance: 'none', 
               appearance: 'none' 
             }}
-            className="w-full px-3 py-2 pl-8 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-right bg-white"
+            className="w-full px-3 py-2 pl-8 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/25 focus:border-[#1A4D4F] text-right bg-white"
             value={editingField?.value ?? ''}
             onChange={(e) => {
               setEditingField((prev) =>
@@ -3739,7 +4710,7 @@ const handleSave = async () => {
               MozAppearance: 'none', 
               appearance: 'none' 
             }}
-            className="w-full px-3 py-2 pl-8 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-right bg-white"
+            className="w-full px-3 py-2 pl-8 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/25 focus:border-[#1A4D4F] text-right bg-white"
             value={editingField?.value ?? ''}
             onChange={(e) =>
               setEditingField((prev) =>
@@ -3783,7 +4754,7 @@ const handleSave = async () => {
       <div className="flex items-center gap-2">
         <input
           type="date"
-          className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-right"
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/25 focus:border-[#1A4D4F] text-right"
           value={editingField?.value ?? ''}
           onChange={(e) =>
             setEditingField((prev) =>
@@ -3814,7 +4785,7 @@ const handleSave = async () => {
       <div className="flex items-center gap-2">
         <input
           type="text"
-          className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-right"
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/25 focus:border-[#1A4D4F] text-right"
           value={editingField?.value ?? ''}
           onChange={(e) => {
             // السماح بأرقام وحروف فقط (لا رموز خاصة)
@@ -3854,7 +4825,7 @@ const handleSave = async () => {
       <div className="flex items-center gap-2">
         <input
           type="text"
-          className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-right"
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/25 focus:border-[#1A4D4F] text-right"
           value={editingField?.value ?? ''}
           onChange={(e) => {
             // السماح بأرقام فقط
@@ -3912,7 +4883,7 @@ const handleSave = async () => {
               MozAppearance: 'none', 
               appearance: 'none' 
             }}
-            className="w-full px-3 py-2 pl-8 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-right bg-white"
+            className="w-full px-3 py-2 pl-8 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/25 focus:border-[#1A4D4F] text-right bg-white"
             value={editingField?.value ?? ''}
             onChange={(e) =>
               setEditingField((prev) =>
@@ -3965,7 +4936,7 @@ const handleSave = async () => {
               MozAppearance: 'none', 
               appearance: 'none' 
             }}
-            className="w-full px-3 py-2 pl-8 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-right bg-white"
+            className="w-full px-3 py-2 pl-8 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/25 focus:border-[#1A4D4F] text-right bg-white"
             value={editingField?.value ?? ''}
             onChange={(e) =>
               setEditingField((prev) =>
@@ -4009,7 +4980,7 @@ const handleSave = async () => {
       <div className="flex items-center gap-2">
         <input
           type="text"
-          className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-right"
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/25 focus:border-[#1A4D4F] text-right"
           dir={(key === 'mobile' || key === 'phone' || key === 'Mobile' || key === 'Phone') ? 'ltr' : 'rtl'}
           value={editingField?.value ?? ''}
           onChange={(e) =>
@@ -4222,11 +5193,11 @@ const handleSave = async () => {
            displayKey?.toLowerCase().includes('office') || displayKey?.toLowerCase().includes('company') ? (
             <div className="flex items-center justify-between gap-2">
               <span className={(!finalDisplayValue || finalDisplayValue === 'null' || finalDisplayValue === 'undefined' || String(finalDisplayValue).trim() === '') ? 'text-gray-400 italic text-sm' : ''}>
-                {(!finalDisplayValue || finalDisplayValue === 'null' || finalDisplayValue === 'undefined' || String(finalDisplayValue).trim() === '') ? '(فارغ - اضغط للتعديل لإضافة البيانات)' : renderValue(finalDisplayValue, key)}
+                {(!finalDisplayValue || finalDisplayValue === 'null' || finalDisplayValue === 'undefined' || String(finalDisplayValue).trim() === '') ? '(غير محدد)' : renderValue(finalDisplayValue, key)}
               </span>
               <button
                 type="button"
-                className="text-indigo-600 hover:text-indigo-800 flex items-center gap-1.5 text-xs font-medium transition-all duration-200 hover:scale-110"
+                className="text-[#1A4D4F] hover:text-[#143c3e] flex items-center gap-1.5 text-xs font-medium transition-all duration-200 hover:scale-110"
                 onClick={() => startEditingField(key, displayValue)}
                 title={(!finalDisplayValue || finalDisplayValue === 'null' || finalDisplayValue === 'undefined' || String(finalDisplayValue).trim() === '') ? 'إضافة بيانات' : 'تعديل الحقل'}
               >
@@ -4243,14 +5214,70 @@ const handleSave = async () => {
             </div>
           ) : (
             <div className="flex items-center justify-between gap-2">
-              <span dir={(key === 'mobile' || key === 'phone' || key === 'Mobile' || key === 'Phone') ? 'ltr' : 'rtl'} className={(!finalDisplayValue || finalDisplayValue === 'null' || finalDisplayValue === 'undefined' || String(finalDisplayValue).trim() === '') ? 'text-gray-400 italic text-sm' : ''}>
-                {(!finalDisplayValue || finalDisplayValue === 'null' || finalDisplayValue === 'undefined' || String(finalDisplayValue).trim() === '') ? '(فارغ - اضغط للتعديل لإضافة البيانات)' : renderValue(finalDisplayValue, key)}
+              <span
+                dir={(key === 'mobile' || key === 'phone' || key === 'Mobile' || key === 'Phone') ? 'ltr' : 'rtl'}
+                className={`inline-flex items-center gap-1.5 ${(!finalDisplayValue || finalDisplayValue === 'null' || finalDisplayValue === 'undefined' || String(finalDisplayValue).trim() === '') ? 'text-gray-400 italic text-sm' : ''}`}
+              >
+                {(() => {
+                  const isPhoneKey = key === 'mobile' || key === 'phone' || key === 'Mobile' || key === 'Phone';
+                  const emptyVal = !finalDisplayValue || finalDisplayValue === 'null' || finalDisplayValue === 'undefined' || String(finalDisplayValue).trim() === '';
+                  if (emptyVal) {
+                    if (key === '__nationality__') {
+                    const natFlag = getCountryFlagUrl(String(finalDisplayValue));
+                    return (
+                      <>
+                        {natFlag && (
+                          <img src={natFlag} alt={String(finalDisplayValue)} className="w-5 h-3.5 object-cover rounded-[2px] border border-gray-200 shrink-0" />
+                        )}
+                        <span>{renderValue(finalDisplayValue, key)}</span>
+                      </>
+                    );
+                  }
+                  if (isPhoneKey) {
+                      const natDial = findDialEntryByNationality(selectedNationality);
+                      const natFlag = natDial ? getCountryFlagUrl(natDial.country) : null;
+                      return (
+                        <span className="inline-flex items-center gap-1.5 text-gray-400 not-italic text-xs" dir="ltr">
+                          {natFlag && (
+                            <img src={natFlag} alt={natDial?.country} className="w-4 h-3 object-cover rounded-[2px] border border-gray-200" />
+                          )}
+                          <span>{natDial ? `${natDial.dial} ...` : '(غير محدد)'}</span>
+                        </span>
+                      );
+                    }
+                    return '(غير محدد)';
+                  }
+                  if (key === '__nationality__') {
+                    const natFlag = getCountryFlagUrl(String(finalDisplayValue));
+                    return (
+                      <>
+                        {natFlag && (
+                          <img src={natFlag} alt={String(finalDisplayValue)} className="w-5 h-3.5 object-cover rounded-[2px] border border-gray-200 shrink-0" />
+                        )}
+                        <span>{renderValue(finalDisplayValue, key)}</span>
+                      </>
+                    );
+                  }
+                  if (isPhoneKey) {
+                    const matched = findDialEntryByPhone(String(finalDisplayValue)) || findDialEntryByNationality(selectedNationality);
+                    const flagUrl = matched ? getCountryFlagUrl(matched.country) : null;
+                    return (
+                      <>
+                        {flagUrl && (
+                          <img src={flagUrl} alt={matched?.country} className="w-4 h-3 object-cover rounded-[2px] border border-gray-200 shrink-0" />
+                        )}
+                        <span className="tabular-nums">{renderValue(finalDisplayValue, key)}</span>
+                      </>
+                    );
+                  }
+                  return renderValue(finalDisplayValue, key);
+                })()}
               </span>
               {/* إخفاء زر التعديل لـ experienceYears لأنه read-only */}
               {!(key === 'experienceYears' || key === 'experience_years' || key === 'ExperienceYears' || key === 'years_of_experience') && (
                 <button
                   type="button"
-                  className="text-indigo-600 hover:text-indigo-800 flex items-center gap-1.5 text-xs font-medium transition-all duration-200 hover:scale-110"
+                  className="text-[#1A4D4F] hover:text-[#143c3e] flex items-center gap-1.5 text-xs font-medium transition-all duration-200 hover:scale-110"
                   onClick={() => startEditingField(key, displayValue)}
                   title={(!finalDisplayValue || finalDisplayValue === 'null' || finalDisplayValue === 'undefined' || String(finalDisplayValue).trim() === '') ? 'إضافة بيانات' : 'تعديل الحقل'}
                 >
@@ -4275,291 +5302,387 @@ const handleSave = async () => {
       );
     })()
   )}
-</td>
-                                  </tr>
+                                    </div>
+                                  </div>
                                 );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      ) : (
-                        <p className="text-gray-500 text-sm text-right">
-                          لم يتم استخراج أي بيانات
-                        </p>
-                      )}
+                                };
+
+                                return (
+                                  <div className="space-y-5">
+                                    {fieldGroups.map((group) => (
+                                      <div
+                                        key={group.id}
+                                        className="bg-white rounded-2xl border border-gray-200 shadow-xs p-5"
+                                      >
+                                        <h3 className="text-sm font-bold text-gray-900 mb-3.5 pb-2.5 border-b border-gray-100 text-right">
+                                          {group.title}
+                                        </h3>
+                                        <div className={`grid ${group.colsClass} gap-3`}>
+                                          {group.entries.map(renderFieldTile)}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                );
+                              })()
+                  ) : (
+                    <div className="bg-white rounded-2xl border border-gray-200 p-8 text-center text-gray-500 text-sm">
+                      لم يتم استخراج أي بيانات
                     </div>
-                  </div>
+                  )}
 
-                  {/* Preview Section */}
-                  <div className="mb-6">
-                    <h3 className="text-lg font-medium text-gray-900 mb-4 text-right">
-                      معاينة البيانات
-                    </h3>
-                    <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-200">
+                  {/* Official Rawaes CV Live Preview (exact same template as exported PDF/Print) */}
+                  <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-5">
+                    <div className="flex items-center justify-between mb-4 pb-2.5 border-b border-gray-100">
+                      <div>
+                        <h3 className="text-sm font-bold text-gray-900">
+                          معاينة السيرة الذاتية الرسمية
+                        </h3>
+                        <p className="text-[11px] text-gray-500 mt-0.5">
+                          نفس نموذج السيرة الذاتية الرسمي الذي يصدره النظام (تتحدّث المعاينة تلقائياً مع كل تعديل)
+                        </p>
+                      </div>
+                    </div>
+                    <div className="w-full overflow-x-auto bg-gray-100/80 rounded-xl p-4 border border-gray-200 flex justify-center">
                       {(() => {
-                        // بناء كائن الموظف من البيانات الفعّالة (كل الحقول المطلوبة موجودة)
-                        const jsonResponse = displayJsonResponse;
-                        const employeeData: any = {
-                          id: 0,
-                          profileImage: uploadedImageUrls[0] || selectedProfileImage,
-                          fullImage: uploadedImageUrls[1] || selectedFullImage,
-                        };
-
-                        // معالجة جميع الحقول من jsonResponse
-                        Object.entries(jsonResponse).forEach(([key, value]) => {
-                          // تخطي company_name من التكرار (سيتم استخدامه لاحقاً)
-                          if (key === 'company_name' || key === 'CompanyName') {
-                            return;
-                          }
-
-                          // معالجة المهارات - توسيعها إلى حقول منفصلة
-                          if (key === 'skills') {
-                            try {
-                              const skills = typeof value === 'string' ? JSON.parse(value as string) : value;
-                              if (typeof skills === 'object' && skills !== null) {
-                                Object.entries(skills).forEach(([skillKey, skillValue]) => {
-                                  const skillField = `skill_${skillKey.toLowerCase()}`;
-                                  employeeData[skillField] = skillValue || null;
-                                });
-                              }
-                            } catch {
-                              // إذا فشل التحليل، تجاهل
-                            }
-                            return;
-                          }
-
-                          // معالجة اللغات - توسيعها إلى حقول منفصلة
-                          if (key === 'languages_spoken') {
-                            try {
-                              const languages = typeof value === 'string' ? JSON.parse(value as string) : value;
-                              if (typeof languages === 'object' && languages !== null) {
-                                Object.entries(languages).forEach(([langKey, langValue]) => {
-                                  const langField = `lang_${langKey.toLowerCase()}`;
-                                  employeeData[langField] = langValue || null;
-                                });
-                              }
-                            } catch {
-                              // إذا فشل التحليل، تجاهل
-                            }
-                            return;
-                          }
-
-                          // معالجة الحقول العادية - دعم أسماء متعددة للحقل نفسه
-                          const normalizedKey = key.toLowerCase();
-                          
-                          // اسم
-                          if (normalizedKey === 'full_name' || normalizedKey === 'name' || normalizedKey === 'fullname') {
-                            if (!employeeData.name) {
-                              employeeData.name = value || null;
-                            }
-                          }
-                          // عمر
-                          else if (normalizedKey === 'age') {
-                            employeeData.age = value || null;
-                          }
-                          // ديانة
-                          else if (normalizedKey === 'religion') {
-                            employeeData.religion = value || null;
-                          }
-                          // الحالة الاجتماعية
-                          else if (normalizedKey === 'marital_status' || normalizedKey === 'maritalstatus') {
-                            employeeData.maritalStatus = value || null;
-                          }
-                          // تاريخ الميلاد
-                          else if (normalizedKey === 'date_of_birth' || normalizedKey === 'birthdate' || normalizedKey === 'dateofbirth' || normalizedKey === 'birth_date') {
-                            if (!employeeData.birthDate) {
-                              employeeData.birthDate = value || null;
-                            }
-                          }
-                          // الجنسية
-                          else if (normalizedKey === 'nationality') {
-                            employeeData.nationality = value || null;
-                          }
-                          // اسم المكتب
-                          else if (normalizedKey === 'office_name' || normalizedKey === 'officename') {
-                            // استخدام company_name إذا كان موجوداً، وإلا استخدم office_name
-                            const officeValue = jsonResponse.company_name || jsonResponse.CompanyName || value;
-                            employeeData.officeName = officeValue || null;
-                          }
-                          // رقم جواز السفر
-                          else if (normalizedKey === 'passport_number' || normalizedKey === 'passportnumber' || normalizedKey === 'passport') {
-                            employeeData.passportNumber = value || null;
-                          }
-                          // تاريخ إصدار الجواز
-                          else if (normalizedKey === 'passport_issue_date' || normalizedKey === 'passportstartdate' || normalizedKey === 'passport_start' || normalizedKey === 'passportstart') {
-                            employeeData.passportStartDate = value || null;
-                          }
-                          // تاريخ انتهاء الجواز
-                          else if (normalizedKey === 'passport_expiration' || normalizedKey === 'passportenddate' || normalizedKey === 'passport_end' || normalizedKey === 'passportend' || normalizedKey === 'passport_expiry') {
-                            employeeData.passportEndDate = value || null;
-                          }
-                          // مدة العقد
-                          else if (normalizedKey === 'contract_duration' || normalizedKey === 'contractduration') {
-                            employeeData.contractDuration = value || null;
-                          }
-                          // الوزن
-                          else if (normalizedKey === 'weight') {
-                            employeeData.weight = value || null;
-                          }
-                          // الطول
-                          else if (normalizedKey === 'height') {
-                            employeeData.height = value || null;
-                          }
-                          // الراتب
-                          else if (normalizedKey === 'salary') {
-                            employeeData.salary = value || null;
-                          }
-                          // إضافة أي حقول أخرى مباشرة (للحقول الإضافية التي قد تكون موجودة)
-                          else {
-                            // إضافة الحقل مباشرة إذا لم يكن موجوداً بالفعل
-                            if (!employeeData[key]) {
-                              employeeData[key] = value || null;
-                            }
+                        const jr = displayJsonResponse || {};
+                        const jrLowerMap = new Map<string, any>();
+                        Object.entries(jr).forEach(([k, v]) => {
+                          if (v !== undefined && v !== null && String(v).trim() !== '' && String(v) !== 'null' && String(v) !== 'undefined') {
+                            const kl = k.toLowerCase().trim();
+                            if (!jrLowerMap.has(kl)) jrLowerMap.set(kl, v);
                           }
                         });
+                        const pick = (...keys: string[]) => {
+                          for (const k of keys) {
+                            const found = jrLowerMap.get(k.toLowerCase().trim());
+                            if (found !== undefined) return found;
+                          }
+                          return '';
+                        };
 
-                        // التأكد من تعيين officeName من company_name إذا كان موجوداً ولم يتم تعيينه بعد
-                        if (!employeeData.officeName && (jsonResponse.company_name || jsonResponse.CompanyName)) {
-                          employeeData.officeName = jsonResponse.company_name || jsonResponse.CompanyName || null;
-                        }
+                        let skillsObj: Record<string, any> = {};
+                        try {
+                          const rawSkills = jr.skills;
+                          if (rawSkills) {
+                            skillsObj = typeof rawSkills === 'string' ? JSON.parse(rawSkills) : rawSkills;
+                          }
+                        } catch {}
+                        let langsObj: Record<string, any> = {};
+                        try {
+                          const rawLangs = jr.languages_spoken;
+                          if (rawLangs) {
+                            langsObj = typeof rawLangs === 'string' ? JSON.parse(rawLangs) : rawLangs;
+                          }
+                        } catch {}
+
+                        const previewWorker = {
+                          id: 0,
+                          Name: pick('full_name', 'name', 'Name', 'fullname', 'FullName'),
+                          Nationalitycopy: selectedNationality || pick('nationality', 'Nationality', 'Nationalitycopy'),
+                          office: {
+                            office: pick('company_name', 'CompanyName', 'office_name', 'OfficeName'),
+                            Country: selectedNationality || pick('nationality', 'Nationality'),
+                          },
+                          Religion: pick('religion', 'Religion'),
+                          maritalstatus: pick('marital_status', 'maritalStatus', 'MaritalStatus', 'maritalstatus'),
+                          dateofbirth: pick('date_of_birth', 'birthDate', 'BirthDate', 'dateofbirth', 'birth_date'),
+                          children: pick('children', 'children_count', 'ChildrenCount', 'childrenCount'),
+                          height: pick('height', 'Height'),
+                          weight: pick('weight', 'Weight'),
+                          Salary: pick('salary', 'Salary'),
+                          profession: {
+                            name: pick('job_title', 'JobTitle', 'profession', 'Profession', 'job', 'Job') || 'عاملة منزلية',
+                          },
+                          Education: pick('educationLevel', 'EducationLevel', 'education_level', 'education', 'Education'),
+                          Experience: pick('experience', 'Experience', 'experience_level'),
+                          ExperienceYears: pick('experienceYears', 'experience_years', 'ExperienceYears', 'years_of_experience'),
+                          Passportnumber: pick('passport_number', 'passportNumber', 'PassportNumber', 'Passportnumber', 'passport'),
+                          PassportStart: pick('passport_issue_date', 'passportStartDate', 'PassportStartDate', 'passportStart', 'passport_start'),
+                          PassportEnd: pick('passport_expiration', 'passportEndDate', 'PassportEndDate', 'passportEnd', 'passport_end', 'passport_expiry'),
+                          ArabicLanguageLeveL: pick('ArabicLanguageLeveL', 'arabicLanguageLevel', 'arabicLevel', 'ArabicLevel', 'lang_arabic') || langsObj.arabic || langsObj.Arabic || '',
+                          EnglishLanguageLevel: pick('EnglishLanguageLevel', 'englishLanguageLevel', 'englishLevel', 'EnglishLevel', 'lang_english') || langsObj.english || langsObj.English || '',
+                          CookingLevel: pick('CookingLevel', 'cookingLevel', 'cooking_level', 'skill_cooking') || skillsObj.cooking || skillsObj.Cooking || '',
+                          CleaningLevel: pick('CleaningLevel', 'cleaningLevel', 'cleaning_level', 'skill_cleaning') || skillsObj.cleaning || skillsObj.Cleaning || '',
+                          WashingLevel: pick('WashingLevel', 'washingLevel', 'washing_level', 'skill_washing') || skillsObj.washing || skillsObj.Washing || '',
+                          IroningLevel: pick('IroningLevel', 'ironingLevel', 'ironing_level', 'skill_ironing') || skillsObj.ironing || skillsObj.Ironing || '',
+                          ChildcareLevel: pick('ChildcareLevel', 'childcareLevel', 'childcare_level', 'skill_childcare', 'skill_babysitting') || skillsObj.childcare || skillsObj.Childcare || '',
+                          BabySitterLevel: pick('BabySitterLevel', 'babySitterLevel', 'baby_sitter_level') || skillsObj.babysitting || skillsObj.BabySitter || '',
+                          ElderlycareLevel: pick('ElderlycareLevel', 'elderlycareLevel', 'elderlycare_level', 'skill_elderlycare', 'elderly_care') || skillsObj.elderlycare || skillsObj.elderly_care || '',
+                          SewingLevel: pick('SewingLevel', 'sewingLevel', 'sewing_level', 'skill_sewing') || skillsObj.sewing || skillsObj.Sewing || '',
+                          Picture: uploadedImageUrls[0] || selectedProfileImage || '',
+                          FullPicture: uploadedImageUrls[1] || selectedFullImage || '',
+                        };
+
+                        const renderPreviewStars = (rawLevel?: any) => {
+                          const raw = String(rawLevel || '').trim();
+                          const l = raw.toLowerCase();
+                          if (!raw || l === 'غير محدد') return <span className="text-gray-400 text-[11px]">—</span>;
+                          if (l.includes('لا تجيد') || l.includes('لا يجيد') || l === 'non' || l.startsWith('non ') || l.startsWith('non-') || l === 'none') {
+                            return <span className="text-red-600 font-bold text-[11px]">لا تجيد</span>;
+                          }
+                          let filled = 3;
+                          if (l.includes('ممتاز') || l.includes('excellent') || l.includes('expert') || l.includes('fluent')) filled = 5;
+                          else if (l.includes('جيد جداً') || l.includes('جيد جدا') || l.includes('very good')) filled = 4;
+                          else if (l.includes('مقبول') || l.includes('مبتدئ') || l.includes('basic') || l.includes('beginner') || l.includes('ضعيف')) filled = 2;
+                          return (
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="text-[11px] tracking-tighter" dir="ltr">
+                                {[1, 2, 3, 4, 5].map((n) => (
+                                  <span key={n} className={n <= filled ? 'text-amber-500' : 'text-gray-300'}>★</span>
+                                ))}
+                              </span>
+                              <span className="text-[11px] font-bold text-gray-700">{cleanArabicLabel(raw)}</span>
+                            </span>
+                          );
+                        };
+
+                        const calcAgeStr = (dobVal?: any) => {
+                          if (!dobVal) return '—';
+                          const d = new Date(dobVal);
+                          if (isNaN(d.getTime())) return '—';
+                          const now = new Date();
+                          let age = now.getFullYear() - d.getFullYear();
+                          const mDiff = now.getMonth() - d.getMonth();
+                          if (mDiff < 0 || (mDiff === 0 && now.getDate() < d.getDate())) age--;
+                          return age > 0 && age < 100 ? `${age} سنة` : '—';
+                        };
+
+                        const fmtDatePreview = (v?: any) => {
+                          if (!v) return '—';
+                          const d = new Date(v);
+                          if (isNaN(d.getTime())) return String(v);
+                          return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+                        };
+
+                        const salaryClean = formatCleanSalary(previewWorker.Salary);
+                        const previewSkills = [
+                          { label: 'الطبخ', val: previewWorker.CookingLevel },
+                          { label: 'التنظيف', val: previewWorker.CleaningLevel },
+                          { label: 'الغسيل', val: previewWorker.WashingLevel },
+                          { label: 'الكوي', val: previewWorker.IroningLevel },
+                          { label: 'رعاية الأطفال', val: previewWorker.ChildcareLevel },
+                          { label: 'رعاية الرضع', val: previewWorker.BabySitterLevel },
+                          { label: 'رعاية كبار السن', val: previewWorker.ElderlycareLevel },
+                          { label: 'الخياطة', val: previewWorker.SewingLevel },
+                        ];
 
                         return (
-                          <AutomaticPreview employee={employeeData} />
+                          <div className="w-full max-w-[760px] bg-white rounded-xl border border-gray-200 shadow-sm p-5 sm:p-6 text-right" dir="rtl">
+                            {/* Official CV Header: Logo RIGHT, Title CENTER, Meta LEFT */}
+                            <div className="flex items-center justify-between gap-3 pb-3 mb-4 border-b-[3px] border-[#1A4D4F]">
+                              <div className="w-28 flex items-center justify-start">
+                                <img src="/coloredlogo.png" alt="روائس للاستقدام" className="h-11 w-auto object-contain" />
+                              </div>
+                              <div className="flex-1 text-center">
+                                <h4 className="text-lg font-extrabold text-[#1A4D4F] leading-tight">السيرة الذاتية</h4>
+                                <p className="text-[10px] font-bold text-gray-400 tracking-[2px] mt-0.5">CURRICULUM VITAE</p>
+                              </div>
+                              <div className="w-28 text-left">
+                                <span className="inline-block px-2.5 py-1 rounded-md bg-teal-50 border border-teal-200 text-[#1A4D4F] text-[11px] font-bold">
+                                  ملف جديد
+                                </span>
+                                <div className="text-[10px] text-gray-400 mt-1 tabular-nums" dir="ltr">
+                                  {fmtDatePreview(new Date())}
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* 2-Column CV Body */}
+                            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+                              {/* Right Sidebar (Photo + Name + Summary + Salary) */}
+                              <div className="md:col-span-4 space-y-2.5">
+                                <div className="w-full h-44 rounded-xl overflow-hidden border-2 border-gray-200 bg-gray-50 flex items-center justify-center">
+                                  {previewWorker.Picture ? (
+                                    <img
+                                      src={previewWorker.Picture}
+                                      alt={previewWorker.Name || 'العاملة'}
+                                      className="w-full h-full object-cover object-top"
+                                    />
+                                  ) : (
+                                    <span className="text-xs text-gray-400 font-semibold">لا توجد صورة</span>
+                                  )}
+                                </div>
+
+                                <div className="rounded-xl bg-[#1A4D4F] text-white text-center py-2.5 px-3">
+                                  <div className="text-sm font-extrabold truncate">{previewWorker.Name || 'غير متوفر'}</div>
+                                  <div className="text-[11px] text-teal-200 font-semibold mt-0.5">
+                                    {previewWorker.profession?.name || 'عاملة منزلية'}
+                                  </div>
+                                </div>
+
+                                <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-2.5 divide-y divide-gray-200/80 text-xs">
+                                  {[
+                                    ['الجنسية', cleanArabicLabel(previewWorker.Nationalitycopy)],
+                                    ['الديانة', cleanArabicLabel(previewWorker.Religion)],
+                                    ['العمر', calcAgeStr(previewWorker.dateofbirth)],
+                                    ['الحالة الاجتماعية', cleanArabicLabel(previewWorker.maritalstatus)],
+                                    ['عدد الأطفال', previewWorker.children !== '' ? String(previewWorker.children) : '—'],
+                                    ['الطول', previewWorker.height ? `${previewWorker.height} سم` : '—'],
+                                    ['الوزن', previewWorker.weight ? `${previewWorker.weight} كجم` : '—'],
+                                  ].map(([k, v]) => (
+                                    <div key={k} className="flex items-center justify-between py-1.5 first:pt-0 last:pb-0">
+                                      <span className="text-gray-500 font-semibold">{k}</span>
+                                      <span className="text-gray-900 font-bold">{v}</span>
+                                    </div>
+                                  ))}
+                                </div>
+
+                                <div className="rounded-xl bg-teal-50 border border-teal-200 text-center py-2 px-3">
+                                  <div className="text-[10px] font-bold text-[#1A4D4F]">الراتب الشهري</div>
+                                  <div className="text-base font-extrabold text-[#1A4D4F] tabular-nums mt-0.5">
+                                    <span dir="ltr">{salaryClean}</span> {salaryClean !== 'غير محدد' ? 'ريال' : ''}
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Left Main Sections */}
+                              <div className="md:col-span-8 space-y-3">
+                                {/* Personal & Passport */}
+                                <div className="rounded-xl border border-gray-200 overflow-hidden">
+                                  <div className="bg-[#1A4D4F] text-white px-3 py-1.5 flex items-center justify-between text-xs font-bold">
+                                    <span>المعلومات الشخصية والجواز</span>
+                                    <span className="text-[10px] text-teal-200 font-semibold">Personal &amp; Passport</span>
+                                  </div>
+                                  <div className="grid grid-cols-2 divide-x divide-x-reverse divide-gray-100 text-xs">
+                                    <div className="px-3 py-2 border-b border-gray-100 flex items-center justify-between">
+                                      <span className="text-gray-500">تاريخ الميلاد</span>
+                                      <span className="font-bold text-gray-900 tabular-nums" dir="ltr">{fmtDatePreview(previewWorker.dateofbirth)}</span>
+                                    </div>
+                                    <div className="px-3 py-2 border-b border-gray-100 flex items-center justify-between">
+                                      <span className="text-gray-500">رقم الجواز</span>
+                                      <span className="font-bold text-gray-900 tabular-nums" dir="ltr">{previewWorker.Passportnumber || '—'}</span>
+                                    </div>
+                                    <div className="px-3 py-2 flex items-center justify-between">
+                                      <span className="text-gray-500">تاريخ الإصدار</span>
+                                      <span className="font-bold text-gray-900 tabular-nums" dir="ltr">{fmtDatePreview(previewWorker.PassportStart)}</span>
+                                    </div>
+                                    <div className="px-3 py-2 flex items-center justify-between">
+                                      <span className="text-gray-500">تاريخ الانتهاء</span>
+                                      <span className="font-bold text-gray-900 tabular-nums" dir="ltr">{fmtDatePreview(previewWorker.PassportEnd)}</span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Education & Languages */}
+                                <div className="rounded-xl border border-gray-200 overflow-hidden">
+                                  <div className="bg-[#1A4D4F] text-white px-3 py-1.5 flex items-center justify-between text-xs font-bold">
+                                    <span>التعليم واللغات</span>
+                                    <span className="text-[10px] text-teal-200 font-semibold">Education &amp; Languages</span>
+                                  </div>
+                                  <div className="divide-y divide-gray-100 text-xs">
+                                    <div className="px-3 py-2 flex items-center justify-between">
+                                      <span className="text-gray-500">المستوى التعليمي</span>
+                                      <span className="font-bold text-gray-900">{cleanArabicLabel(previewWorker.Education)}</span>
+                                    </div>
+                                    <div className="px-3 py-2 flex items-center justify-between">
+                                      <span className="text-gray-500">اللغة العربية</span>
+                                      {renderPreviewStars(previewWorker.ArabicLanguageLeveL)}
+                                    </div>
+                                    <div className="px-3 py-2 flex items-center justify-between">
+                                      <span className="text-gray-500">اللغة الإنجليزية</span>
+                                      {renderPreviewStars(previewWorker.EnglishLanguageLevel)}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Work Experience */}
+                                <div className="rounded-xl border border-gray-200 overflow-hidden">
+                                  <div className="bg-[#1A4D4F] text-white px-3 py-1.5 flex items-center justify-between text-xs font-bold">
+                                    <span>الخبرة العملية</span>
+                                    <span className="text-[10px] text-teal-200 font-semibold">Work Experience</span>
+                                  </div>
+                                  <div className="grid grid-cols-2 divide-x divide-x-reverse divide-gray-100 text-xs">
+                                    <div className="px-3 py-2 flex items-center justify-between">
+                                      <span className="text-gray-500">مستوى الخبرة</span>
+                                      <span className="font-bold text-gray-900">{cleanArabicLabel(previewWorker.Experience)}</span>
+                                    </div>
+                                    <div className="px-3 py-2 flex items-center justify-between">
+                                      <span className="text-gray-500">سنوات الخبرة</span>
+                                      <span className="font-bold text-gray-900">{cleanArabicLabel(previewWorker.ExperienceYears)}</span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Skills */}
+                                <div className="rounded-xl border border-gray-200 overflow-hidden">
+                                  <div className="bg-[#1A4D4F] text-white px-3 py-1.5 flex items-center justify-between text-xs font-bold">
+                                    <span>المهارات</span>
+                                    <span className="text-[10px] text-teal-200 font-semibold">Skills</span>
+                                  </div>
+                                  <div className="grid grid-cols-2 text-xs">
+                                    {previewSkills.map((s, idx) => (
+                                      <div
+                                        key={s.label}
+                                        className={`px-3 py-2 flex items-center justify-between gap-2 ${
+                                          idx < previewSkills.length - 2 ? 'border-b border-gray-100' : ''
+                                        } ${idx % 2 === 0 ? 'border-l border-gray-100' : ''}`}
+                                      >
+                                        <span className="text-gray-500">{s.label}</span>
+                                        {renderPreviewStars(s.val)}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+
+                                {previewWorker.FullPicture && previewWorker.FullPicture !== previewWorker.Picture && (
+                                  <div className="rounded-xl border border-gray-200 p-2.5 flex items-center gap-3 bg-gray-50/60">
+                                    <img
+                                      src={previewWorker.FullPicture}
+                                      alt={previewWorker.Name || 'صورة كاملة'}
+                                      className="w-20 h-28 object-cover object-top rounded-lg border border-gray-200 shrink-0"
+                                    />
+                                    <div className="text-xs text-gray-600">
+                                      <div className="font-bold text-gray-800">الصورة الكاملة مرفقة</div>
+                                      <p className="text-[11px] text-gray-500 mt-0.5">ستظهر تلقائياً في ملف السيرة الذاتية عند الطباعة أو التحميل</p>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Footer */}
+                            <div className="mt-4 pt-2.5 border-t border-gray-200 flex items-center justify-between text-[11px] text-gray-500">
+                              <span className="font-extrabold text-[#1A4D4F]">شركة روائس للاستقدام</span>
+                              <button
+                                type="button"
+                                onClick={() => printWorkerCvPdf(previewWorker)}
+                                className="text-[#1A4D4F] font-bold hover:underline cursor-pointer"
+                              >
+                                طباعة / معاينة A4
+                              </button>
+                            </div>
+                          </div>
                         );
                       })()}
                     </div>
                   </div>
-
-                  {/* Selected Images Summary */}
-                  <div className="mb-6">
-                    <h3 className="text-lg font-medium text-gray-900 mb-4 text-right">
-                      الصور المرفوعة 
-                    </h3>
-                    <div className="bg-gray-50 rounded-xl p-6 shadow-sm">
-                      <div className="flex space-x-6 justify-end">
-                        <div className="text-center">
-                          <p className="text-sm text-gray-600 mb-2">الصورة الشخصية</p>
-                          <img
-                            src={uploadedImageUrls[0] || selectedProfileImage}
-                            alt="الصورة الشخصية"
-                            className="w-28 h-28 object-cover rounded-lg shadow-sm"
-                          />
-                          {uploadedImageUrls[0] && (
-                            <p className="text-xs text-green-600 mt-1">✓ مرفوعة</p>
-                          )}
-                        </div>
-                        {(uploadedImageUrls[1] || selectedFullImage) && (
-                          <div className="text-center">
-                            <p className="text-sm text-gray-600 mb-2">الصورة بالطول</p>
-                            <img
-                              src={uploadedImageUrls[1] || selectedFullImage}
-                              alt="الصورة بالطول"
-                              className="w-28 h-28 object-cover rounded-lg shadow-sm"
-                            />
-                            {uploadedImageUrls[1] && (
-                              <p className="text-xs text-green-600 mt-1">✓ مرفوعة</p>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Notes Section */}
-                  <div className="mb-6">
-                    <label
-                      htmlFor="notes"
-                      className="block text-sm font-medium text-gray-700 mb-2 text-right"
-                    >
-                      ملاحظات إضافية (اختياري)
-                    </label>
-                    <textarea
-                      id="notes"
-                      rows={4}
-                      className="w-full px-4 py-3 border border-gray-200 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all duration-300"
-                      placeholder="أضف أي ملاحظات إضافية..."
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      aria-label="Additional notes"
-                    />
-                  </div>
-
-                  {error && (
-                    <div className="mt-4 p-4 bg-red-50 border border-red-200 rounded-lg">
-                      <p className="text-sm text-red-600">{error}</p>
-                    </div>
-                  )}
-
-                  <div className="flex space-x-4 justify-end">
-                    <button
-                      onClick={handleSave}
-                      disabled={isSaving}
-                      className="inline-flex items-center px-6 py-3 border border-transparent text-base font-medium rounded-lg shadow-md text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-300"
-                    >
-                      {isSaving ? (
-                        <>
-                          <svg
-                            className="animate-spin -mr-2 ml-3 h-5 w-5 text-white"
-                            xmlns="http://www.w3.org/2000/svg"
-                            fill="none"
-                            viewBox="0 0 24 24"
-                            aria-hidden="true"
-                          >
-                            <circle
-                              className="opacity-25"
-                              cx="12"
-                              cy="12"
-                              r="10"
-                              stroke="currentColor"
-                              strokeWidth="4"
-                            ></circle>
-                            <path
-                              className="opacity-75"
-                              fill="currentColor"
-                              d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                            ></path>
-                          </svg>
-                          جاري الحفظ...
-                        </>
-                      ) : (
-                        'حفظ البيانات'
-                      )}
-                    </button>
-
-                    <button
-                      onClick={() => setCurrentStep('extract-data')}
-                      className="inline-flex items-center px-6 py-3 border border-gray-300 text-base font-medium rounded-lg shadow-sm text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition-all duration-300"
-                    >
-                      السابق: استخراج البيانات
-                    </button>
-
-                    <button
-                      onClick={resetForm}
-                      className="inline-flex items-center px-6 py-3 border border-gray-300 text-base font-medium rounded-lg shadow-sm text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition-all duration-300"
-                    >
-                      إعادة البدء
-                    </button>
-                  </div>
-
-                  {saveMessage && (
-                    <div className="mt-4 p-6 bg-green-50 border-2 border-green-400 rounded-xl shadow-lg animate-fade-in">
-                      <div className="flex items-center justify-end gap-3">
-                        <div className="flex-1 text-right">
-                          <div className="flex items-center gap-2 justify-end">
-                            <svg className="w-6 h-6 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                            </svg>
-                            <p className="text-lg font-semibold text-green-800">{saveMessage}</p>
-                          </div>
-                          <p className="text-sm text-green-600 mt-2">سيتم إعادة تعيين النموذج تلقائياً...</p>
-                        </div>
-                      </div>
-                    </div>
-                  )}
                 </div>
-              )}
+              </div>
+
+              {/* Single Primary Final Save Button at Bottom */}
+              <div className="flex items-center justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  disabled={isSaving}
+                  className="inline-flex items-center gap-2 h-11 px-8 rounded-xl bg-[#1A4D4F] text-white text-sm font-bold hover:bg-[#164044] disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm cursor-pointer"
+                >
+                  {isSaving ? (
+                    <>
+                      <span className="w-4 h-4 rounded-full border-2 border-white border-t-transparent animate-spin" />
+                      <span>جاري حفظ الملف...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-4 h-4" />
+                      <span>حفظ ملف العاملة</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </Layout>
