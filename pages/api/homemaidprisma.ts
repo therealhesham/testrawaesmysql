@@ -407,6 +407,76 @@ export default async function handler(
       NewOrder: { some: { bookingstatus: { notIn: ['cancelled', 'rejected'] } } },
     };
 
+    const homemaidSelect: any = {
+      id: true,
+      Name: true,
+      gender: true,
+      Religion: true,
+      Salary: true,
+      phone: true,
+      maritalstatus: true,
+      dateofbirth: true,
+      Passportnumber: true,
+      PassportStart: true,
+      PassportEnd: true,
+      displayOrder: true,
+      isApproved: true,
+      Picture: true,
+      createdAt: true,
+      office: {
+        select: {
+          office: true,
+          Country: true,
+        },
+      },
+      profession: {
+        select: {
+          name: true,
+          gender: true,
+        },
+      },
+      ...(isReservedFilter === 'available'
+        ? {}
+        : {
+            NewOrder: {
+              where: {
+                bookingstatus: { notIn: ['cancelled', 'rejected'] },
+              },
+              select: {
+                id: true,
+                bookingstatus: true,
+                ClientName: true,
+                workerFeeCategory: true,
+                client: { select: { fullname: true } },
+                ...(isReservedFilter === 'reserved'
+                  ? {
+                      arrivals: {
+                        select: { InternalmusanedContract: true },
+                        take: 1,
+                      },
+                    }
+                  : {}),
+              },
+              orderBy: { id: 'desc' as const },
+              take: 1,
+            },
+          }),
+    };
+
+    // في تبويب "الكل" بالفرز الافتراضي (ترتيب العرض)، نضمن دائماً الترتيب الهرمي الثلاثي:
+    // 1) متوفرة للحجز ومعتمدة  2) متوفرة وبانتظار الاعتماد  3) محجوزة
+    // حتى لو كانت قيم displayOrder في قاعدة البيانات غير موحّدة (0 أو NULL)
+    const useGuaranteedTierOrdering =
+      (!sortBy || sortBy === 'displayOrder') &&
+      (!isReservedFilter || isReservedFilter === 'all');
+
+    const tierSortDir: 'asc' | 'desc' =
+      sortBy === 'displayOrder' && String(sortOrder || '').toLowerCase() === 'asc'
+        ? 'asc'
+        : 'desc';
+
+    const filtersBaseAnd = Array.isArray(filters.AND) ? filters.AND : [];
+
     const [
       totalRecords,
       recruitmentCount,
@@ -416,7 +486,7 @@ export default async function handler(
       tier1OrderedIds,
       notApprovedUnreservedStatusCount,
       passportReviewStatusCount,
-      homemaids,
+      homemaidsOrTierBuckets,
     ] = await Promise.all([
       prisma.homemaid.count({ where: filters }),
       prisma.homemaid.count({ where: { ...countFilters, contractType: 'recruitment' } }),
@@ -456,67 +526,71 @@ export default async function handler(
           ],
         },
       }),
-      prisma.homemaid.findMany({
-        select: {
-          id: true,
-          Name: true,
-          gender: true,
-          Religion: true,
-          Salary: true,
-          phone: true,
-          maritalstatus: true,
-          dateofbirth: true,
-          Passportnumber: true,
-          PassportStart: true,
-          PassportEnd: true,
-          displayOrder: true,
-          isApproved: true,
-          Picture: true,
-          createdAt: true,
-          office: {
-            select: {
-              office: true,
-              Country: true,
-            },
-          },
-          profession: {
-            select: {
-              name: true,
-              gender: true,
-            },
-          },
-          ...(isReservedFilter === 'available'
-            ? {}
-            : {
-                NewOrder: {
-                  where: {
-                    bookingstatus: { notIn: ['cancelled', 'rejected'] },
-                  },
-                  select: {
-                    id: true,
-                    bookingstatus: true,
-                    ClientName: true,
-                    workerFeeCategory: true,
-                    client: { select: { fullname: true } },
-                    ...(isReservedFilter === 'reserved'
-                      ? {
-                          arrivals: {
-                            select: { InternalmusanedContract: true },
-                            take: 1,
-                          },
-                        }
-                      : {}),
-                  },
-                  orderBy: { id: 'desc' },
-                  take: 1,
-                },
-              }),
-        },
-        where: filters,
-        orderBy: orderBy,
-        ...(isAll ? {} : { skip: (pageNumber - 1) * pageSize, take: pageSize }),
-      }),
+      useGuaranteedTierOrdering
+        ? Promise.all([
+            // Tier 1: متوفرة للحجز + معتمدة
+            prisma.homemaid.findMany({
+              where: {
+                ...filters,
+                AND: [...filtersBaseAnd, { NOT: notReservedCondition }, { isApproved: true }],
+              },
+              orderBy: [{ displayOrder: tierSortDir }, { id: tierSortDir }],
+              select: { id: true },
+            }),
+            // Tier 2: غير محجوزة + بانتظار الاعتماد
+            prisma.homemaid.findMany({
+              where: {
+                ...filters,
+                AND: [
+                  ...filtersBaseAnd,
+                  { NOT: notReservedCondition },
+                  { OR: [{ isApproved: false }, { isApproved: null }] },
+                ],
+              },
+              orderBy: [{ displayOrder: tierSortDir }, { id: tierSortDir }],
+              select: { id: true },
+            }),
+            // Tier 3: محجوزة
+            prisma.homemaid.findMany({
+              where: {
+                ...filters,
+                AND: [...filtersBaseAnd, notReservedCondition],
+              },
+              orderBy: [{ displayOrder: tierSortDir }, { id: tierSortDir }],
+              select: { id: true },
+            }),
+          ])
+        : prisma.homemaid.findMany({
+            select: homemaidSelect,
+            where: filters,
+            orderBy: orderBy,
+            ...(isAll ? {} : { skip: (pageNumber - 1) * pageSize, take: pageSize }),
+          }),
     ]);
+
+    let homemaids: any[] = [];
+    if (useGuaranteedTierOrdering) {
+      const [t1Ids, t2Ids, t3Ids] = homemaidsOrTierBuckets as [
+        Array<{ id: number }>,
+        Array<{ id: number }>,
+        Array<{ id: number }>
+      ];
+      const allOrderedIds = [...t1Ids, ...t2Ids, ...t3Ids].map((r) => r.id);
+      const pageIds = isAll
+        ? allOrderedIds
+        : allOrderedIds.slice((pageNumber - 1) * pageSize, pageNumber * pageSize);
+
+      if (pageIds.length > 0) {
+        const fetched = await prisma.homemaid.findMany({
+          where: { id: { in: pageIds } },
+          select: homemaidSelect,
+        });
+        const byId = new Map<number, any>(fetched.map((row: any) => [row.id, row]));
+        homemaids = pageIds.map((id) => byId.get(id)).filter(Boolean);
+      }
+    } else {
+      homemaids = homemaidsOrTierBuckets as any[];
+    }
 
     const totalPages = isAll ? 1 : Math.max(1, Math.ceil(totalRecords / pageSize));
     const availableStatusCount = tier1OrderedIds.length;
