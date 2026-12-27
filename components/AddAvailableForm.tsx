@@ -69,13 +69,15 @@ interface FormData {
 interface AddAvailableFormProps {
   clients: Client[];
   homemaids: Homemaid[];
+  homemaidId?: string;
   orderId?: string;
+  acceptOrderId?: string;
   preSelectedClient?: Client | null;
   onCancel: () => void;
   onSuccess: () => void;
 }
 
-export default function AddAvailableForm({ clients, homemaids, orderId, preSelectedClient, onCancel, onSuccess }: AddAvailableFormProps) {
+export default function AddAvailableForm({ clients, homemaids, orderId, acceptOrderId, preSelectedClient, onCancel, onSuccess }: AddAvailableFormProps) {
 const [formData, setFormData] = useState<FormData>({
   clientID: '',
   HomemaidId: '',
@@ -670,6 +672,63 @@ const handleHomemaidSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     };
   }, []);
 
+  // تعبئة بيانات طلب الموقع تلقائياً عند القبول والاعتماد (نفس مسار إنشاء الطلب بالكامل)
+  useEffect(() => {
+    if (!acceptOrderId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await axios.get(`/api/confirmrequest?id=${encodeURIComponent(String(acceptOrderId))}`);
+        if (cancelled) return;
+        const order = res.data?.order;
+        if (!order) return;
+
+        const cId = order.client?.id ? String(order.client.id) : order.clientID ? String(order.clientID) : '';
+        const cName = order.client?.fullname || order.ClientName || '';
+        const cPhone = order.client?.phonenumber || order.PhoneNumber || order.clientphonenumber || '';
+        const cCity = order.client?.city || '';
+
+        setClientSearchTerm(cName);
+        setFormData((prev) => ({
+          ...prev,
+          clientID: cId,
+          ClientName: cName,
+          PhoneNumber: cPhone,
+          City: cCity,
+          typeOfContract: order.typeOfContract || 'recruitment',
+          Total: order.Total ? Number(order.Total) : prev.Total,
+          Paid: order.paid ? Number(order.paid) : prev.Paid,
+          visaId: order.visaId ? String(order.visaId) : prev.visaId,
+        }));
+
+        if (order.HomeMaid) {
+          const hm = {
+            id: String(order.HomeMaid.id),
+            Name: order.HomeMaid.Name || '',
+            office: order.HomeMaid.office || undefined,
+            officeName: order.HomeMaid.officeName || order.HomeMaid.office?.office || '',
+            Country: order.HomeMaid.office?.Country || order.Nationality || '',
+            religion: order.HomeMaid.Religion || order.Religion || '',
+            gender: order.HomeMaid.gender || order.HomeMaid.profession?.gender || '',
+          };
+          confirmHomemaidSelection(hm);
+          const rawG = String(hm.gender || '').trim().toLowerCase();
+          const isMale = rawG === 'male' || rawG === 'm' || rawG.includes('ذكر') || rawG.includes('رجالي');
+          if (cId) {
+            fetchAvailableVisas(cId, hm.Country, isMale);
+          }
+        } else if (cId) {
+          fetchAvailableVisas(cId, order.Nationality || '', false);
+        }
+      } catch (err) {
+        console.error('Error loading website order for acceptance:', err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [acceptOrderId]);
+
   useEffect(() => {
     if (orderId) {
       const fetchOrder = async () => {
@@ -1179,8 +1238,16 @@ const validateForm = () => {
       if (orderId) {
         submitData.orderId = orderId; // Add for edit
       }
-      const url = orderId ? `/api/track_order/${orderId}` : '/api/submitneworderprisma';
-      const method = orderId ? 'PATCH' : 'POST';
+      if (acceptOrderId) {
+        submitData.id = Number(acceptOrderId);
+        submitData.acceptOrderId = Number(acceptOrderId);
+      }
+      const url = acceptOrderId
+        ? '/api/confirmrequest'
+        : orderId
+          ? `/api/track_order/${orderId}`
+          : '/api/submitneworderprisma';
+      const method = acceptOrderId ? 'POST' : orderId ? 'PATCH' : 'POST';
 
       const postOrder = async (withQuotaConfirm: boolean) =>
         axios({
@@ -1201,7 +1268,13 @@ const validateForm = () => {
         return;
       }
 
-      setModalMessage(orderId ? 'تم تحديث الطلب بنجاح' : 'تم إضافة الطلب بنجاح');
+      setModalMessage(
+        acceptOrderId
+          ? 'تم قبول واعتماد الطلب بنجاح'
+          : orderId
+            ? 'تم تحديث الطلب بنجاح'
+            : 'تم إضافة الطلب بنجاح'
+      );
       setShowSuccessModal(true);
       setFileUploaded({ orderDocument: false, transferReceipt: false, contract: false });
       setErrors({});
@@ -1364,7 +1437,13 @@ const arabicRegionMap: { [key: string]: string } = {
         return;
       }
       closeGenderQuotaModal();
-      setModalMessage(orderId ? 'تم تحديث الطلب بنجاح' : 'تم إضافة الطلب بنجاح');
+      setModalMessage(
+        acceptOrderId
+          ? 'تم قبول واعتماد الطلب بنجاح'
+          : orderId
+            ? 'تم تحديث الطلب بنجاح'
+            : 'تم إضافة الطلب بنجاح'
+      );
       setShowSuccessModal(true);
       setFileUploaded({ orderDocument: false, transferReceipt: false, contract: false });
       setErrors({});

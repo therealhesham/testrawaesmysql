@@ -1311,9 +1311,11 @@ useEffect(() => {
               title="قبول الطلب"
               className="p-1.5 bg-transparent text-green-600 rounded hover:bg-green-50 transition-colors"
               onClick={() => {
-                setSelectedOrderId(row?.id);
-                setSelectedClientId(null);
-                openPopup("popup-confirm-accept");
+                const acceptType =
+                  row?.HomemaidId || row?.HomeMaid?.id || row?.isAvailable
+                    ? 'add-available'
+                    : 'add-specs';
+                router.push(`/admin/order-form?type=${acceptType}&acceptOrderId=${row?.id}`);
               }}
             >
               <Check size={22} strokeWidth={2.5} />

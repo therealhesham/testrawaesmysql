@@ -21,7 +21,7 @@ interface Homemaid {
 
 export default function OrderFormPage() {
   const router = useRouter();
-  const { type, orderId, clientId, clientName, clientPhone, clientCity,homemaidId } = router.query;
+  const { type, orderId, acceptOrderId, clientId, clientName, clientPhone, clientCity, homemaidId } = router.query;
   const [clients, setClients] = useState<Client[]>([]);
   const [homemaids, setHomemaids] = useState<Homemaid[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -86,7 +86,7 @@ export default function OrderFormPage() {
   return (
     <Layout>
       <Head>
-        <title>{orderId ? 'تعديل طلب' : 'إضافة طلب جديد'}</title>
+        <title>{acceptOrderId ? 'قبول واعتماد الطلب' : orderId ? 'تعديل طلب' : 'إضافة طلب جديد'}</title>
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
       </Head>
       <div className="text-gray-800">
@@ -96,6 +96,7 @@ export default function OrderFormPage() {
             homemaidId={homemaidId as string}
             homemaids={homemaids}
             orderId={orderId as string}
+            acceptOrderId={acceptOrderId as string}
             preSelectedClient={preSelectedClient}
             onCancel={handleCancel}
             onSuccess={handleSuccess}
@@ -105,6 +106,7 @@ export default function OrderFormPage() {
           <AddSpecsForm
             clients={clients}
             orderId={orderId as string}
+            acceptOrderId={acceptOrderId as string}
             preSelectedClient={preSelectedClient}
             onCancel={handleCancel}
             onSuccess={handleSuccess}

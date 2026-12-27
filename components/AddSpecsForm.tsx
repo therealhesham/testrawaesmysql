@@ -64,12 +64,13 @@ interface HomemaidSuggestion {
 interface AddSpecsFormProps {
   clients: Client[];
   orderId?: string;
+  acceptOrderId?: string;
   preSelectedClient?: Client | null;
   onCancel: () => void;
   onSuccess: () => void;
 }
 
-export default function AddSpecsForm({ clients, orderId, preSelectedClient, onCancel, onSuccess }: AddSpecsFormProps) {
+export default function AddSpecsForm({ clients, orderId, acceptOrderId, preSelectedClient, onCancel, onSuccess }: AddSpecsFormProps) {
   const [formData, setFormData] = useState<FormData>({
     clientID: '',
     ClientName: '',
@@ -140,6 +141,44 @@ const [fileNames, setFileNames] = useState({
     "Well-experienced | خبرة جيدة",
     "Expert | خبرة ممتازة"
   ];
+
+  // تعبئة بيانات طلب الموقع تلقائياً عند القبول والاعتماد (حسب المواصفات)
+  useEffect(() => {
+    if (!acceptOrderId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await axios.get(`/api/confirmrequest?id=${encodeURIComponent(String(acceptOrderId))}`);
+        if (cancelled) return;
+        const order = res.data?.order;
+        if (!order) return;
+
+        const cId = order.client?.id ? String(order.client.id) : order.clientID ? String(order.clientID) : '';
+        const cName = order.client?.fullname || order.ClientName || '';
+        const cPhone = order.client?.phonenumber || order.PhoneNumber || order.clientphonenumber || '';
+
+        setFormData((prev) => ({
+          ...prev,
+          clientID: cId,
+          ClientName: cName,
+          PhoneNumber: cPhone,
+          Nationalitycopy: order.Nationality || order.HomeMaid?.office?.Country || prev.Nationalitycopy,
+          Religion: order.Religion || order.HomeMaid?.Religion || prev.Religion,
+          ExperienceYears: order.ExperienceYears || prev.ExperienceYears,
+          age: order.ages || prev.age,
+          notes: order.notes || prev.notes,
+          Total: order.Total ? Number(order.Total) : prev.Total,
+          Paid: order.paid ? Number(order.paid) : prev.Paid,
+          selectedHomemaidId: order.HomeMaid?.id ? Number(order.HomeMaid.id) : prev.selectedHomemaidId,
+        }));
+      } catch (err) {
+        console.error('Error loading website specs order for acceptance:', err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [acceptOrderId]);
 
   // Religion options from newhomemaids
   const religionOptions = [
@@ -781,8 +820,16 @@ const fetchSuggestions = async () => {
           }
         };
       }
-      const url = orderId ? `/api/track_order/${orderId}` : '/api/submitneworderbyspecs';
-      const method = orderId ? 'PATCH' : 'POST';
+      if (acceptOrderId) {
+        submitData.id = Number(acceptOrderId);
+        submitData.acceptOrderId = Number(acceptOrderId);
+      }
+      const url = acceptOrderId
+        ? '/api/confirmrequest'
+        : orderId
+          ? `/api/track_order/${orderId}`
+          : '/api/submitneworderbyspecs';
+      const method = acceptOrderId ? 'POST' : orderId ? 'PATCH' : 'POST';
       
       console.log('Submitting specs order data:', { url, method, submitData });
       
@@ -805,7 +852,13 @@ const fetchSuggestions = async () => {
         return;
       }
 
-      setModalMessage(orderId ? 'تم تحديث الطلب بنجاح' : 'تم إضافة الطلب بنجاح');
+      setModalMessage(
+        acceptOrderId
+          ? 'تم قبول واعتماد الطلب بنجاح'
+          : orderId
+            ? 'تم تحديث الطلب بنجاح'
+            : 'تم إضافة الطلب بنجاح'
+      );
       setShowSuccessModal(true);
       setFileUploaded({ orderDocument: false, contract: false });
       setErrors({});
@@ -848,7 +901,13 @@ const fetchSuggestions = async () => {
         return;
       }
       closeGenderQuotaModal();
-      setModalMessage(orderId ? 'تم تحديث الطلب بنجاح' : 'تم إضافة الطلب بنجاح');
+      setModalMessage(
+        acceptOrderId
+          ? 'تم قبول واعتماد الطلب بنجاح'
+          : orderId
+            ? 'تم تحديث الطلب بنجاح'
+            : 'تم إضافة الطلب بنجاح'
+      );
       setShowSuccessModal(true);
       setFileUploaded({ orderDocument: false, contract: false });
       setErrors({});
