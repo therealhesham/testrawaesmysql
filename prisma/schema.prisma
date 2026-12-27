@@ -22,7 +22,7 @@ model homemaid {
   FullPicture       Json?
   professionId Int?
   inHouseLocation inHouseLocation[]
-  notes String? @db.VarChar(255)
+  notes String? @db.Text
   profession professions? @relation(fields: [professionId], references: [id],onDelete: Cascade)
   ExperienceYears   String?    @db.VarChar(255)
   maritalstatus     String?    @db.VarChar(255)

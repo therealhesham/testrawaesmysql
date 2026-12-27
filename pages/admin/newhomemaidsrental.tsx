@@ -18,6 +18,15 @@ interface Props {
 
 const AddWorkerForm: React.FC<Props> = ({ error }) => {
   const router = useRouter();
+
+  // Pre-select gender when navigated from Male/Female workers directory (?gender=male|female)
+  useEffect(() => {
+    if (!router.isReady) return;
+    const g = String(router.query.gender || '').toLowerCase();
+    if (g === 'male' || g === 'female') {
+      setFormData((prev) => ({ ...prev, gender: g }));
+    }
+  }, [router.isReady, router.query.gender]);
   const [offices, setOffices] = useState<Array<{ office: string }>>([]);
   const [fileNames, setFileNames] = useState<{ [key: string]: string }>({
   Picture: '',

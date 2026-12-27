@@ -6,10 +6,13 @@ import { FaFilePdf, FaPrint, FaSave, FaUser, FaGraduationCap, FaBriefcase, FaToo
 import AlertModal from "components/AlertModal";
 import Head from "next/head";
 import { ScissorOutlined } from "@ant-design/icons";
+import { downloadWorkerCvPdf, printWorkerCvPdf, formatCleanSalary } from "lib/workerCvPdf";
+import { getCountryFlagUrl } from "lib/flagHelper";
 
 function HomeMaidInfo() {
   const router = useRouter();
-  const { id } = router.query;
+  const { id, autoPrint } = router.query;
+  const autoPrintedRef = useRef(false);
 
   // --- دوال مساعدة للتاريخ ---
   
@@ -30,6 +33,84 @@ function HomeMaidInfo() {
 
   // --- حالة البيانات (State) ---
   const [professions, setProfessions] = useState<Array<{ id: number; name: string }>>([]);
+  const [worker360, setWorker360] = useState<any>(null);
+  const [profileTab, setProfileTab] = useState<'details' | 'orders' | 'housing' | 'logs'>('details');
+  const [downloadingProfileCv, setDownloadingProfileCv] = useState(false);
+  const [profileCvMenuOpen, setProfileCvMenuOpen] = useState(false);
+
+  // Sticky Notes (mirrors track_order/[id].tsx: max 2 notes, 180 chars)
+  const MAX_STICKY_NOTES = 2;
+  const MAX_STICKY_NOTE_LENGTH = 180;
+  const [stickyNotes, setStickyNotes] = useState<Array<{ id: string; text: string; user: string; createdAt: string }>>([]);
+  const [showStickyNoteModal, setShowStickyNoteModal] = useState(false);
+  const [stickyNoteText, setStickyNoteText] = useState('');
+  const [savingStickyNote, setSavingStickyNote] = useState(false);
+
+  const parseStickyNotesFromRaw = (raw?: string | null) => {
+    if (!raw || !String(raw).trim()) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.filter((n: any) => n && typeof n.text === 'string');
+      }
+      return [{ id: 'legacy_1', text: String(raw).trim(), user: 'النظام', createdAt: '' }];
+    } catch {
+      return [{ id: 'legacy_1', text: String(raw).trim(), user: 'النظام', createdAt: '' }];
+    }
+  };
+
+  const handleAddStickyNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = stickyNoteText.trim();
+    if (!trimmed || !id) return;
+    if (stickyNotes.length >= MAX_STICKY_NOTES) return;
+    if (trimmed.length > MAX_STICKY_NOTE_LENGTH) return;
+    setSavingStickyNote(true);
+    try {
+      const res = await fetch(`/api/hommeaidfind?id=${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ section: 'stickyNote', action: 'add', text: trimmed }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'تعذر حفظ الملاحظة');
+      setStickyNotes(Array.isArray(data.stickyNotes) ? data.stickyNotes : []);
+      setStickyNoteText('');
+      setShowStickyNoteModal(false);
+      fetchPersonalInfo();
+    } catch (err: any) {
+      setAlertModal({
+        isOpen: true,
+        type: 'error',
+        title: 'خطأ',
+        message: err?.message || 'تعذر إضافة الملاحظة اللاصقة',
+      });
+    } finally {
+      setSavingStickyNote(false);
+    }
+  };
+
+  const handleDeleteStickyNote = async (noteId: string) => {
+    if (!id) return;
+    try {
+      const res = await fetch(`/api/hommeaidfind?id=${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ section: 'stickyNote', action: 'delete', noteId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'تعذر حذف الملاحظة');
+      setStickyNotes(Array.isArray(data.stickyNotes) ? data.stickyNotes : []);
+      fetchPersonalInfo();
+    } catch (err: any) {
+      setAlertModal({
+        isOpen: true,
+        type: 'error',
+        title: 'خطأ',
+        message: err?.message || 'تعذر حذف الملاحظة اللاصقة',
+      });
+    }
+  };
   const [formData, setFormData] = useState({
     Name: "",
     gender: "",
@@ -855,8 +936,17 @@ function HomeMaidInfo() {
         updatedAt: data.updatedAt || "",
       });
       
-      // تحديث حالة الاعتماد
+      // تحديث حالة الاعتماد وبيانات 360° والملاحظات اللاصقة
       setIsApproved(data.isApproved || false);
+      setWorker360(data);
+      setStickyNotes(parseStickyNotesFromRaw(data.notes));
+
+      if (autoPrint === '1' && !autoPrintedRef.current) {
+        autoPrintedRef.current = true;
+        setTimeout(() => {
+          window.print();
+        }, 650);
+      }
     } catch (error) {
       setError("حدث خطأ أثناء جلب البيانات");
       console.error("Error fetching data:", error);
@@ -899,13 +989,13 @@ function HomeMaidInfo() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ isApproved: true }),
       });
-      if (!response.ok) throw new Error('فشل في اعتماد العاملة');
+      if (!response.ok) throw new Error(isMaleProfile ? 'فشل في اعتماد العامل' : 'فشل في اعتماد العاملة');
       setIsApproved(true);
       setAlertModal({
         isOpen: true,
         type: 'success',
         title: 'نجح',
-        message: 'تم اعتماد العاملة بنجاح'
+        message: isMaleProfile ? 'تم اعتماد العامل بنجاح' : 'تم اعتماد العاملة بنجاح'
       });
       // إعادة جلب البيانات لتحديث الـ logs
       await fetchPersonalInfo();
@@ -915,7 +1005,7 @@ function HomeMaidInfo() {
         isOpen: true,
         type: 'error',
         title: 'خطأ',
-        message: 'حدث خطأ أثناء اعتماد العاملة'
+        message: isMaleProfile ? 'حدث خطأ أثناء اعتماد العامل' : 'حدث خطأ أثناء اعتماد العاملة'
       });
     }
   };
@@ -927,13 +1017,13 @@ function HomeMaidInfo() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ isApproved: false }),
       });
-      if (!response.ok) throw new Error('فشل في إلغاء اعتماد العاملة');
+      if (!response.ok) throw new Error(isMaleProfile ? 'فشل في إلغاء اعتماد العامل' : 'فشل في إلغاء اعتماد العاملة');
       setIsApproved(false);
       setAlertModal({
         isOpen: true,
         type: 'success',
         title: 'نجح',
-        message: 'تم إلغاء اعتماد العاملة بنجاح'
+        message: isMaleProfile ? 'تم إلغاء اعتماد العامل بنجاح' : 'تم إلغاء اعتماد العاملة بنجاح'
       });
       // إعادة جلب البيانات لتحديث الـ logs
       await fetchPersonalInfo();
@@ -943,7 +1033,7 @@ function HomeMaidInfo() {
         isOpen: true,
         type: 'error',
         title: 'خطأ',
-        message: 'حدث خطأ أثناء إلغاء اعتماد العاملة'
+        message: isMaleProfile ? 'حدث خطأ أثناء إلغاء اعتماد العامل' : 'حدث خطأ أثناء إلغاء اعتماد العاملة'
       });
     }
   };
@@ -1000,7 +1090,7 @@ function HomeMaidInfo() {
         isOpen: true,
         type: 'success',
         title: 'نجح',
-        message: 'تم حجز العاملة بنجاح'
+        message: isMaleProfile ? 'تم حجز العامل بنجاح' : 'تم حجز العاملة بنجاح'
       });
       setShowBookingModal(false);
       setSelectedClient('');
@@ -1486,625 +1576,1265 @@ function HomeMaidInfo() {
           </div>
         )}
 
-        <div className="flex items-center gap-3 mb-6 justify-start" dir="rtl">
+        {/* ===== Clean Minimal 360° Header + Integrated Underline Tabs ===== */}
+        {(() => {
+          const allOrders: any[] = Array.isArray(worker360?.NewOrder) ? worker360.NewOrder : [];
+          const activeOrd = allOrders.find((o: any) => {
+            const st = String(o.bookingstatus || '').toLowerCase();
+            return st !== 'cancelled' && st !== 'rejected';
+          });
+          const flagUrl = getCountryFlagUrl(formData.Nationalitycopy || worker360?.office?.Country || '');
+          const completionChecks = [
+            { label: 'الاسم', ok: Boolean(formData.Name?.trim()) },
+            { label: 'الجنس', ok: Boolean(formData.gender) },
+            { label: 'الجنسية', ok: Boolean(formData.Nationalitycopy) },
+            { label: 'الديانة', ok: Boolean(formData.Religion) },
+            { label: 'المهنة', ok: Boolean(formData.professionId) },
+            { label: 'المكتب الخارجي', ok: Boolean(formData.officeName) },
+            { label: 'رقم الجواز', ok: Boolean(formData.Passportnumber) },
+            { label: 'تاريخ انتهاء الجواز', ok: Boolean(formData.passportEndDate) },
+            { label: 'تاريخ الميلاد', ok: Boolean(formData.dateofbirth) },
+            { label: 'الراتب', ok: Boolean(formData.salary) },
+            { label: 'الصورة الشخصية', ok: Boolean(formData.Picture) },
+          ];
+          const doneCount = completionChecks.filter((c) => c.ok).length;
+          const completionPct = Math.round((doneCount / completionChecks.length) * 100);
+          const missingLabels = completionChecks.filter((c) => !c.ok).map((c) => c.label);
 
-          <button
-            onClick={() => router.back()}
-            className="flex items-center gap-2 p-2 hover:bg-gray-100 rounded-full transition-colors duration-200"
-            title="العودة للصفحة السابقة"
-            aria-label="العودة للصفحة السابقة"
-          >
-            <FaArrowRight className="w-6 h-6 text-teal-800" />
+          let passportAlert: { text: string; color: string } | null = null;
+          if (formData.passportEndDate) {
+            const endDt = new Date(formData.passportEndDate);
+            if (!isNaN(endDt.getTime())) {
+              const diffDays = Math.ceil((endDt.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+              if (diffDays < 0) {
+                passportAlert = { text: 'الجواز منتهي', color: '#DC2626' };
+              } else if (diffDays <= 180) {
+                passportAlert = { text: `الجواز ينتهي خلال ${diffDays} يوم`, color: '#D97706' };
+              }
+            }
+          }
 
-                      <h1 className="text-3xl font-bold text-teal-800 text-right">المعلومات الشخصية</h1>
-          </button>
-        </div>
+          const housingCount =
+            (Array.isArray(worker360?.inHouse) ? worker360.inHouse.length : 0) +
+            (Array.isArray(worker360?.workerEscapes) ? worker360.workerEscapes.length : 0) +
+            (worker360?.transferSponsorShips ? 1 : 0);
+          const logsAndFinCount =
+            (formData.logs?.length || 0) +
+            (Array.isArray(worker360?.officeFinancialFees) ? worker360.officeFinancialFees.length : 0);
 
-        {/* أيقونة الإعدادات مع القائمة المنسدلة */}
-        <div className="flex justify-end mb-8 relative">
-          {/* أزرار الحفظ والإلغاء عند التعديل */}
-          {isEditing && (
-            <div className="flex gap-2 ml-4">
-              <button 
-                className="flex items-center gap-2 bg-teal-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition" 
-                onClick={handleSave} 
-                disabled={saving}
-              >
-                <FaSave /> حفظ
-              </button>
-              <button 
-                className="flex items-center gap-2 bg-gray-600 text-white px-4 py-2 rounded-lg hover:bg-gray-700 transition" 
-                onClick={() => {
-                   if (id) {
-                     setErrors({});
-                     fetchPersonalInfo();
-                   }
-                   setIsEditing(false);
-                }}
-              >
-                <FaTimes /> إلغاء
-              </button>
-            </div>
-          )}
-
-          {/* أيقونة الإعدادات */}
-          <div className="relative">
-            <button
-              onClick={() => setShowSettingsMenu(!showSettingsMenu)}
-              className="p-3 bg-teal-800 text-white rounded-full hover:bg-teal-700 transition-all duration-200 shadow-md hover:shadow-lg"
-              title="الإعدادات"
-            >
-              <FaCog className={`w-5 h-5 transition-transform duration-300 ${showSettingsMenu ? 'rotate-90' : ''}`} />
-            </button>
-
-            {/* القائمة المنسدلة */}
-            {showSettingsMenu && (
-              <>
-                {/* خلفية شفافة لإغلاق القائمة عند النقر خارجها */}
-                <div 
-                  className="fixed inset-0 z-40" 
-                  onClick={() => setShowSettingsMenu(false)}
-                />
-                
-                <div className="absolute left-0 mt-2 w-48 bg-white rounded-lg shadow-xl border border-gray-200 z-50 overflow-hidden" dir="rtl">
-                  {/* حجز: يظهر فقط لو مفيش طلب، ومعطل لو غير معتمد */}
-                  {!hasExistingOrder && (
-                    <button
-                      disabled={!isApproved}
-                      onClick={() => {
-                        if (!isApproved) return;
-                        setShowBookingModal(true);
-                        setShowSettingsMenu(false);
-                      }}
-                      className={`w-full flex items-center gap-3 px-4 py-3 text-right transition-colors ${
-                        isApproved
-                          ? "text-gray-700 hover:bg-teal-50 hover:text-teal-800"
-                          : "text-gray-400 cursor-not-allowed"
-                      }`}
-                    >
-                      <FaCheck className={`w-4 h-4 ${isApproved ? "text-teal-600" : "text-gray-300"}`} />
-                      <span>حجز</span>
-                    </button>
-                  )}
-
-                  {/* اعتماد / إلغاء اعتماد — يظهر دائماً */}
+          return (
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-xs mb-6" dir="rtl">
+              {/* Top Row: Identity (Right) + 3 Calm Actions (Left) */}
+              <div className="px-6 py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="flex items-center gap-4 min-w-0">
                   <button
-                    onClick={() => {
-                      if (isApproved) {
-                        handleUnapprove();
-                      } else {
-                        handleApprove();
-                      }
-                      setShowSettingsMenu(false);
-                    }}
-                    className="w-full flex items-center gap-3 px-4 py-3 text-gray-700 hover:bg-teal-50 hover:text-teal-800 transition-colors text-right border-t border-gray-100"
+                    type="button"
+                    onClick={() => router.back()}
+                    className="w-9 h-9 rounded-xl border border-gray-200 text-gray-600 hover:text-[#1A4D4F] hover:bg-gray-50 flex items-center justify-center transition shrink-0 cursor-pointer"
+                    title="العودة"
                   >
-                    {isApproved ? (
-                      <>
-                        <FaTimes className="w-4 h-4 text-red-600" />
-                        <span>إلغاء اعتماد</span>
-                      </>
+                    <FaArrowRight className="w-4 h-4" />
+                  </button>
+
+                  <div className="w-14 h-14 rounded-xl overflow-hidden border border-gray-200 bg-gray-100 shrink-0 flex items-center justify-center font-bold text-gray-500">
+                    {formData.Picture ? (
+                      <img src={formData.Picture} alt={formData.Name} className="w-full h-full object-cover" />
                     ) : (
-                      <>
-                        <FaCheck className="w-4 h-4 text-teal-600" />
-                        <span>اعتماد</span>
-                      </>
+                      <span className="text-base">{(formData.Name || '?').charAt(0).toUpperCase()}</span>
                     )}
-                  </button>
-
-                  {/* طباعة */}
-                  <button
-                    onClick={() => {
-                      handlePrint();
-                      setShowSettingsMenu(false);
-                    }}
-                    className="w-full flex items-center gap-3 px-4 py-3 text-gray-700 hover:bg-teal-50 hover:text-teal-800 transition-colors text-right border-t border-gray-100"
-                  >
-                    <FaPrint className="w-4 h-4 text-teal-600" />
-                    <span>طباعة</span>
-                  </button>
-
-                  {/* تعديل */}
-                  {!isEditing && (
-                    <button
-                      onClick={() => {
-                        setIsEditing(true);
-                        setShowSettingsMenu(false);
-                      }}
-                      className="w-full flex items-center gap-3 px-4 py-3 text-gray-700 hover:bg-teal-50 hover:text-teal-800 transition-colors text-right border-t border-gray-100"
-                    >
-                      <FaEdit className="w-4 h-4 text-teal-600" />
-                      <span>تعديل</span>
-                    </button>
-                  )}
-
-                  {/* تحويل */}
-                  <button
-                    onClick={() => {
-                      setShowConvertModal(true);
-                      setShowSettingsMenu(false);
-                    }}
-                    className="w-full flex items-center gap-3 px-4 py-3 text-gray-700 hover:bg-teal-50 hover:text-teal-800 transition-colors text-right border-t border-gray-100"
-                  >
-                    <FaExchangeAlt className="w-4 h-4 text-teal-600" />
-                    <span>تحويل ({formData.contractType === "recruitment" ? "استقدام → تأجير" : "تأجير → استقدام"})</span>
-                  </button>
-
-                  {/* إعادة تنشيط العاملة */}
-                  {((formData as any).bookingstatus === 'مغادرة خارجية' || (formData as any).bookingstatus === 'مرحلة' || (formData as any).bookingstatus === 'ترحيل' || (formData as any).bookingstatus === 'غير لائقة طبيا' || (formData as any).bookingstatus === 'غير لائقة طبياً') && (
-                    <button
-                      onClick={() => {
-                        handleReactivate();
-                        setShowSettingsMenu(false);
-                      }}
-                      className="w-full flex items-center gap-3 px-4 py-3 text-orange-600 hover:bg-orange-50 transition-colors text-right border-t border-gray-100"
-                    >
-                      <FaUndo className="w-4 h-4" />
-                      <span>إعادة تنشيط العاملة</span>
-                    </button>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-
-
-        {/* ✅ الصور */}
-        <section className="mb-8">
-          <p className="text-xl font-semibold text-teal-800 mb-4 text-right">الصور</p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {[
-              { id: "Picture" as const, label: "الصورة الشخصية", uploadType: "profile" as const, required: true },
-              { id: "FullPicture" as const, label: "صورة بالطول", uploadType: "full" as const, required: false },
-            ].map((img) => {
-              const url = (formData as any)[img.id] as string;
-              const hasError = errors[img.id];
-              return (
-                <div key={img.id} className={`bg-white border ${hasError ? 'border-red-500' : 'border-gray-200'} rounded-lg p-4 shadow-sm`}>
-                  <div className="flex items-center justify-between mb-3">
-                    <span className="text-gray-700 font-medium">
-                      {img.label}
-                      {img.required && isEditing && <span className="text-red-500 mr-1">*</span>}
-                    </span>
-                    {url ? (
-                      <a
-                        href={url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-sm text-teal-800 hover:underline"
-                      >
-                        فتح
-                      </a>
-                    ) : null}
                   </div>
 
-                  <div className="flex justify-between items-center mt-2">
-                    {/* Stamp Container on the left */}
-                    <div className="flex-1 flex justify-center items-center">
-                      {img.id === "Picture" && ((formData as any).bookingstatus === 'مغادرة خارجية' || (formData as any).bookingstatus === 'مرحلة' || (formData as any).bookingstatus === 'ترحيل') && (
-                        <div className="border-4 border-red-600 rounded-lg p-2 opacity-80 transform -rotate-12 select-none pointer-events-none no-print shadow-md inline-block">
-                          <div className="border-2 border-red-600 px-4 py-2 rounded">
-                            <p className="text-red-600 font-bold text-xl tracking-widest text-center mb-1">مغادرة خارجية</p>
-                            <p className="text-red-600 font-bold text-xs text-center tracking-wide font-sans mb-1">FINAL EXIT</p>
-                            {(formData as any).externaldeparatureDate && (
-                              <p className="text-red-600 font-bold text-xs text-center border-t border-red-200 pt-1 mt-1 font-sans">
-                                {getDate((formData as any).externaldeparatureDate)}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                      {img.id === "Picture" && ((formData as any).bookingstatus === 'غير لائقة طبيا' || (formData as any).bookingstatus === 'غير لائقة طبياً') && (
-                        <div className="border-4 border-red-600 rounded-lg p-2 opacity-80 transform -rotate-12 select-none pointer-events-none no-print shadow-md inline-block">
-                          <div className="border-2 border-red-600 px-4 py-2 rounded">
-                            <p className="text-red-600 font-bold text-xl tracking-widest text-center mb-1">غير لائقة طبياً</p>
-                            <p className="text-red-600 font-bold text-xs text-center tracking-wide font-sans mb-1">MEDICALLY UNFIT</p>
-                            {(formData as any).updatedAt && (
-                              <p className="text-red-600 font-bold text-xs text-center border-t border-red-200 pt-1 mt-1 font-sans">
-                                {getDate((formData as any).updatedAt)}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Image on the right */}
-                    <div className="flex justify-end">
-                      {url ? (
-                        <img
-                          src={url}
-                          alt={img.label}
-                          className="w-48 h-48 object-cover rounded-lg border border-gray-200 bg-gray-50"
-                          onError={(e) => {
-                            e.currentTarget.src = "/images/img.jpeg";
-                          }}
-                        />
-                      ) : (
-                        <div className="w-48 h-48 rounded-lg border border-dashed border-gray-300 bg-gray-50 flex items-center justify-center text-gray-500 text-sm">
-                          لا توجد صورة
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {isEditing && (
-                    <div className="mt-4">
-                      <input
-                        type="file"
-                        accept="image/jpeg,image/jpg,image/png,image/webp"
-                        ref={imageInputRefs[img.id]}
-                        className="hidden"
-                        onChange={(e) => handleHomemaidImageChange(e, img.id, img.uploadType)}
-                      />
-
-                      <div className="flex justify-end gap-2">
-                        {url ? (
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <h1 className="text-lg font-bold text-gray-900 truncate">
+                        {formData.Name || 'ملف العامل / العاملة'}
+                      </h1>
+                      <span className="text-xs font-mono font-semibold text-gray-400">#{id}</span>
+                      <span className="text-gray-300">•</span>
+                      {(() => {
+                        const isMaleProfile = ['male', 'm', 'ذكر', 'رجالي'].includes(
+                          String(formData.gender || '').toLowerCase().trim()
+                        );
+                        return activeOrd ? (
                           <button
                             type="button"
-                            className="px-3 py-2 text-sm bg-gray-100 text-gray-700 rounded-lg border border-gray-200 hover:bg-gray-200"
-                            onClick={() => {
-                              setFormData((prev) => ({ ...prev, [img.id]: "" }));
-                              setImageFileNames((prev) => ({ ...prev, [img.id]: "" }));
-                              setImageErrors((prev) => ({ ...prev, [img.id]: "" }));
-                              setErrors((prev) => ({ ...prev, [img.id]: "" }));
-                            }}
+                            onClick={() => router.push(`/admin/track_order/${activeOrd.id}`)}
+                            className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-700 hover:underline cursor-pointer"
+                            title="اضغط لفتح صفحة تتبع الطلب"
                           >
-                            إزالة
+                            <span className="w-2 h-2 rounded-full bg-amber-500" />
+                            <span>{isMaleProfile ? 'محجوز' : 'محجوزة'} (طلب #{activeOrd.id})</span>
                           </button>
-                        ) : null}
+                        ) : (
+                          <span
+                            className="inline-flex items-center gap-1.5 text-xs font-bold"
+                            style={{ color: isApproved ? '#047857' : '#DC2626' }}
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full"
+                              style={{ backgroundColor: isApproved ? '#10B981' : '#EF4444' }}
+                            />
+                            <span>
+                              {isApproved
+                                ? isMaleProfile
+                                  ? 'متاح ومعتمد'
+                                  : 'متاحة ومعتمدة'
+                                : 'بانتظار الاعتماد'}
+                            </span>
+                          </span>
+                        );
+                      })()}
+                      {passportAlert && (
+                        <>
+                          <span className="text-gray-300">•</span>
+                          <span className="text-xs font-bold" style={{ color: passportAlert.color }}>
+                            {passportAlert.text}
+                          </span>
+                        </>
+                      )}
+                    </div>
 
+                    <div className="mt-1.5 flex items-center gap-2.5 flex-wrap text-xs text-gray-500">
+                      {flagUrl && (
+                        <img
+                          src={flagUrl}
+                          alt={formData.Nationalitycopy}
+                          title={formData.Nationalitycopy}
+                          className="w-5 h-3.5 object-cover rounded-[2px] border border-gray-200"
+                        />
+                      )}
+                      <span className="text-gray-700 font-medium">
+                        {formData.officeName || 'بدون مكتب خارجي'}
+                      </span>
+                      <span className="text-gray-300">|</span>
+                      <span>{formData.contractType === 'rental' ? 'تأجير' : 'استقدام'}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Center Area: Sticky Note #1 (Right) + Official Stamp (Center) + Sticky Note #2 (Left) */}
+                {(stickyNotes.length > 0 ||
+                  (formData as any).bookingstatus === 'مغادرة خارجية' ||
+                  (formData as any).bookingstatus === 'مرحلة' ||
+                  (formData as any).bookingstatus === 'ترحيل' ||
+                  (formData as any).bookingstatus === 'غير لائقة طبيا' ||
+                  (formData as any).bookingstatus === 'غير لائقة طبياً') && (() => {
+                  const renderStickyCard = (
+                    note: { id: string; text: string; user: string; createdAt: string },
+                    idx: number
+                  ) => {
+                    const dateStr = note.createdAt ? new Date(note.createdAt).toLocaleDateString('en-CA') : '';
+                    const textLen = (note.text || '').length;
+                    const textSizeClass =
+                      textLen <= 70
+                        ? 'text-xs leading-snug'
+                        : textLen <= 125
+                          ? 'text-[11px] leading-snug'
+                          : 'text-[10px] leading-tight';
+                    return (
+                      <div
+                        key={note.id}
+                        className={`relative group border rounded-md p-2.5 pt-3 shadow-md transition-transform duration-200 hover:rotate-0 w-64 bg-amber-100 border-amber-300 text-amber-950 shrink-0 ${
+                          idx % 2 === 0 ? '-rotate-1' : 'rotate-1'
+                        }`}
+                      >
+                        <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-9 h-2 rounded-sm bg-amber-300/70" />
                         <button
                           type="button"
-                          className="px-3 py-2 text-sm bg-teal-800 text-white rounded-lg hover:bg-teal-900 disabled:opacity-60"
-                          onClick={() => handleImageButtonClick(img.id)}
-                          disabled={imageUploading[img.id]}
+                          onClick={() => handleDeleteStickyNote(note.id)}
+                          title="حذف الملاحظة"
+                          className="opacity-0 group-hover:opacity-100 transition-opacity absolute top-1 left-1 w-4 h-4 rounded-full bg-white/75 hover:bg-red-500 hover:text-white text-gray-600 flex items-center justify-center text-[11px] font-bold cursor-pointer"
                         >
-                          {imageUploading[img.id] ? "جاري الرفع..." : "تعديل الصورة"}
+                          ×
                         </button>
+                        <p className={`${textSizeClass} font-medium break-words whitespace-pre-wrap`}>
+                          {note.text}
+                        </p>
+                        <div className="flex items-center justify-between gap-2 mt-1.5 pt-1 border-t border-black/10 text-[10px] opacity-75">
+                          <span className="truncate">{note.user || 'موظف'}</span>
+                          <span dir="ltr">{dateStr}</span>
+                        </div>
                       </div>
+                    );
+                  };
 
-                      {imageFileNames[img.id] ? (
-                        <div className="mt-2 text-right text-xs text-gray-600">
-                          {imageFileNames[img.id]}
-                        </div>
-                      ) : null}
+                  const note1 = stickyNotes[0];
+                  const note2 = stickyNotes[1];
+                  const isExitStamp =
+                    (formData as any).bookingstatus === 'مغادرة خارجية' ||
+                    (formData as any).bookingstatus === 'مرحلة' ||
+                    (formData as any).bookingstatus === 'ترحيل';
+                  const isUnfitStamp =
+                    (formData as any).bookingstatus === 'غير لائقة طبيا' ||
+                    (formData as any).bookingstatus === 'غير لائقة طبياً';
 
-                      {imageErrors[img.id] ? (
-                        <div className="mt-2 text-right text-xs text-red-600">
-                          {imageErrors[img.id]}
+                  return (
+                    <div className="flex-1 flex flex-wrap justify-center items-center gap-4 py-1 no-print">
+                      {note1 && renderStickyCard(note1, 0)}
+
+                      {isExitStamp && (
+                        <div className="border-4 border-red-600 rounded-xl p-1.5 opacity-85 transform -rotate-6 select-none pointer-events-none shadow-sm inline-block bg-white/95 shrink-0">
+                          <div className="border-2 border-red-600 px-7 py-1.5 rounded-lg min-w-[205px]">
+                            <p className="text-red-600 font-extrabold text-xl tracking-wider text-center leading-tight">
+                              مغادرة خارجية
+                            </p>
+                            <div className="flex items-center justify-center gap-2.5 mt-1 pt-1 border-t border-red-200">
+                              <span className="text-red-600 font-bold text-xs tracking-widest font-sans">FINAL EXIT</span>
+                              {(formData as any).externaldeparatureDate && (
+                                <>
+                                  <span className="text-red-300">•</span>
+                                  <span className="text-red-600 font-bold text-xs font-mono" dir="ltr">
+                                    {getDate((formData as any).externaldeparatureDate)}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
                         </div>
-                      ) : null}
-                      {errors[img.id] && !imageErrors[img.id] ? (
-                        <div className="mt-2 text-right text-xs text-red-600">
-                          {errors[img.id]}
+                      )}
+
+                      {isUnfitStamp && (
+                        <div className="border-4 border-red-600 rounded-xl p-1.5 opacity-85 transform -rotate-6 select-none pointer-events-none shadow-sm inline-block bg-white/95 shrink-0">
+                          <div className="border-2 border-red-600 px-7 py-1.5 rounded-lg min-w-[205px]">
+                            <p className="text-red-600 font-extrabold text-xl tracking-wider text-center leading-tight">
+                              {['male', 'm', 'ذكر', 'رجالي'].includes(String(formData.gender || '').toLowerCase().trim())
+                                ? 'غير لائق طبياً'
+                                : 'غير لائقة طبياً'}
+                            </p>
+                            <div className="flex items-center justify-center gap-2.5 mt-1 pt-1 border-t border-red-200">
+                              <span className="text-red-600 font-bold text-xs tracking-widest font-sans">MEDICALLY UNFIT</span>
+                              {(formData as any).updatedAt && (
+                                <>
+                                  <span className="text-red-300">•</span>
+                                  <span className="text-red-600 font-bold text-xs font-mono" dir="ltr">
+                                    {getDate((formData as any).updatedAt)}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
                         </div>
-                      ) : null}
+                      )}
+
+                      {note2 && renderStickyCard(note2, 1)}
                     </div>
+                  );
+                })()}
+
+                {/* Clean 3-Button Action Cluster */}
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  {isEditing ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleSave}
+                        disabled={saving}
+                        className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[#1A4D4F] text-white text-xs font-bold hover:bg-[#153e40] transition cursor-pointer disabled:opacity-50"
+                      >
+                        <FaSave /> <span>حفظ التغييرات</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (id) {
+                            setErrors({});
+                            fetchPersonalInfo();
+                          }
+                          setIsEditing(false);
+                        }}
+                        className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-gray-300 bg-white text-gray-700 text-xs font-bold hover:bg-gray-50 transition cursor-pointer"
+                      >
+                        <FaTimes /> <span>إلغاء</span>
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileTab('details');
+                        setIsEditing(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[#1A4D4F] text-white text-xs font-bold hover:bg-[#153e40] transition cursor-pointer"
+                    >
+                      <FaEdit /> <span>تعديل البيانات</span>
+                    </button>
                   )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
 
-        {/* 1. المعلومات الشخصية */}
-        <section className="mb-8">
-          <p className="text-xl font-semibold text-teal-800 mb-4 text-right">المعلومات الشخصية</p>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {[
-              { label: "الاسم", name: "Name", value: formData.Name ,type: "text"},
-              { label: "الجنس", name: "gender", value: formData.gender, type: "select", isGender: true },
-              { label: "الديانة", name: "Religion", value: formData.Religion ,type: "select", options: religionOptions},
-              { label: "المهنة", name: "professionId", value: formData.professionId, type: "select", isProfession: true },
-              { label: "الجنسية", name: "Nationalitycopy", value: formData.Nationalitycopy ,type: "select", isNationality: true},
-              { label: "الحالة الاجتماعية", name: "maritalstatus", value: formData.maritalstatus ,type: "select", options: maritalStatusOptions},
-              
-              { label: "عدد الأطفال", name: "childrenCount", value: formData.childrenCount, type: "number"},
-              { label: "الطول (سم)", name: "height", value: formData.height, type: "number"},
-              { label: "الوزن (كجم)", name: "weight", value: formData.weight, type: "number"},
-
-              { label: "تاريخ الميلاد", name: "dateofbirth", value: formData.dateofbirth, type: isEditing ? "date" : "text"},
-              { label: "رقم جواز السفر", name: "Passportnumber", value: formData.Passportnumber ,type: "text"},
-              
-              { label: "بداية الجواز", name: "passportStartDate", value: formData.passportStartDate, type: isEditing ? "date" : "text"},
-              { label: "نهاية الجواز", name: "passportEndDate", value: formData.passportEndDate, type: isEditing ? "date" : "text"},
-
-              { label: "رقم الجوال", name: "phone", value: formData.phone ,type: "text"},
-            ].map((field: any) => (
-              <div key={field.name}>
-                <label className="block text-gray-700 text-right mb-1">{field.label}</label>
-                
-                {isEditing && field.type === "select" ? (
-                  <div className="relative w-full">
-                    <select
-                      name={field.name}
-                      value={field.value || ""}
-                      onChange={handleChange}
-                      dir="ltr"
-                      style={{ backgroundImage: 'none', WebkitAppearance: 'none', MozAppearance: 'none', appearance: 'none' }}
-                      className={`w-full border ${errors[field.name] ? 'border-red-500' : 'border-gray-300'} rounded-lg py-3 pr-3 pl-10 text-gray-700 text-right focus:outline-none focus:ring-2 focus:ring-teal-200 bg-white`}
+                  {/* Split CV PDF Button */}
+                  <div className="relative flex">
+                    <button
+                      type="button"
+                      disabled={downloadingProfileCv}
+                      onClick={async () => {
+                        setProfileCvMenuOpen(false);
+                        setDownloadingProfileCv(true);
+                        try {
+                          await downloadWorkerCvPdf(worker360 || formData);
+                        } finally {
+                          setDownloadingProfileCv(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-r-xl border border-gray-300 bg-white text-gray-700 text-xs font-bold hover:bg-gray-50 transition cursor-pointer disabled:opacity-50"
                     >
-                      <option value="" disabled>اختر {field.label}</option>
-                      {field.isNationality 
-                        ? nationalities.map((nat) => <option key={nat.id} value={nat.Country}>{nat.Country}</option>)
-                        : field.isProfession
-                        ? professions.map((prof) => <option key={prof.id} value={prof.id}>{prof.name}</option>)
-                        : field.isGender
-                        ? [
-                            { value: "female", label: "أنثى" },
-                            { value: "male", label: "ذكر" },
-                          ].map((g) => <option key={g.value} value={g.value}>{g.label}</option>)
-                        : field.options?.map((option: string) => <option key={option} value={option}>{option}</option>)
-                      }
-                    </select>
-                    <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center px-3 text-gray-700">
-                      <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
-                    </div>
-                    {errors[field.name] && <p className="text-red-500 text-xs mt-1 text-right">{errors[field.name]}</p>}
-                  </div>
-                ) : (
-                  <>
-                    <input
-                      type={field.type === "date" ? "date" : field.type === "number" ? "number" : "text"}
-                      name={field.name}
-                      value={
-                        field.isProfession
-                          ? professions.find((p) => p.id === Number(field.value))?.name || ""
-                          : field.isGender
-                          ? (field.value === "male" ? "ذكر" : field.value === "female" ? "أنثى" : "غير محدد")
-                          : field.value || ""
-                      }
-                      onChange={field.type === "date" ? handleChangeDate : handleChange}
-                      readOnly={!isEditing}
-                      dir={field.name === "phone" ? "ltr" : undefined}
-                      className={`w-full border ${errors[field.name] ? 'border-red-500' : 'border-gray-300'} rounded-lg p-3 text-gray-700 text-right focus:outline-none focus:ring-2 focus:ring-teal-200 ${isEditing ? "bg-white" : "bg-gray-100"}`}
-                    />
-                    {errors[field.name] && <p className="text-red-500 text-xs mt-1 text-right">{errors[field.name]}</p>}
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* 2. التعليم */}
-        <section className="mb-8">
-          <p className="text-xl font-semibold text-teal-800 mb-4 text-right">التعليم</p>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {[
-              { label: "التعليم", name: "Education", value: formData.Education, type: "select", options: educationOptions },
-              { label: "اللغة العربية", name: "ArabicLanguageLeveL", value: formData.ArabicLanguageLeveL, type: "select", options: skillLevels },
-              { label: "اللغة الإنجليزية", name: "EnglishLanguageLevel", value: formData.EnglishLanguageLevel, type: "select", options: skillLevels },
-            ].map((field) => (
-               <div key={field.name}>
-                <label className="block text-gray-700 text-right mb-1">{field.label}</label>
-                {isEditing && field.type === "select" ? (
-                  <div className="relative w-full">
-                    <select
-                      name={field.name}
-                      value={field.value || ""}
-                      onChange={handleChange}
-                      dir="ltr"
-                      style={{ backgroundImage: 'none', WebkitAppearance: 'none', MozAppearance: 'none', appearance: 'none' }}
-                      className={`w-full border ${errors[field.name] ? 'border-red-500' : 'border-gray-300'} rounded-lg py-3 pr-3 pl-10 text-gray-700 text-right focus:outline-none focus:ring-2 focus:ring-teal-200 bg-white`}
+                      <FaFilePdf className="text-[#1A4D4F]" />
+                      <span>{downloadingProfileCv ? 'جاري التجهيز...' : 'السيرة (PDF)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={downloadingProfileCv}
+                      onClick={() => {
+                        setShowSettingsMenu(false);
+                        setProfileCvMenuOpen((p) => !p);
+                      }}
+                      className="h-9 px-2 rounded-l-xl border border-r-0 border-gray-300 bg-gray-50 text-gray-600 hover:bg-gray-100 transition cursor-pointer text-xs"
+                      title="خيارات السيرة الذاتية"
                     >
-                      <option value="" disabled>اختر {field.label}</option>
-                      {field.options?.map((option) => <option key={option} value={option}>{option}</option>)}
-                    </select>
-                    <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center px-3 text-gray-700"><svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg></div>
-                    {errors[field.name] && <p className="text-red-500 text-xs mt-1 text-right">{errors[field.name]}</p>}
-                  </div>
-                ) : (
-                  <>
-                    <input
-                      type="text"
-                      name={field.name}
-                      value={field.value || ""}
-                      readOnly={!isEditing}
-                      className={`w-full border ${errors[field.name] ? 'border-red-500' : 'border-gray-300'} rounded-lg p-3 text-gray-700 text-right focus:outline-none bg-gray-100`}
-                    />
-                    {errors[field.name] && <p className="text-red-500 text-xs mt-1 text-right">{errors[field.name]}</p>}
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* 3. الخبرة */}
-        <section className="mb-8">
-          <p className="text-xl font-semibold text-teal-800 mb-4 text-right">الخبرة</p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-gray-700 text-right mb-1">الخبرة</label>
-              {isEditing ? (
-                <div className="relative w-full">
-                  <select
-                    name="Experience"
-                    value={formData.Experience || ""}
-                    onChange={handleExperienceChange}
-                    dir="ltr"
-                    style={{ backgroundImage: 'none', WebkitAppearance: 'none', MozAppearance: 'none', appearance: 'none' }}
-                    className={`w-full border ${errors.Experience ? 'border-red-500' : 'border-gray-300'} rounded-lg py-3 pr-3 pl-10 text-gray-700 text-right focus:outline-none focus:ring-2 focus:ring-teal-200 bg-white`}
-                  >
-                    <option value="">اختر الخبرة</option>
-                    {experienceOptions.map((exp) => <option key={exp} value={exp}>{exp}</option>)}
-                  </select>
-                  <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center px-3 text-gray-700"><svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg></div>
-                  {errors.Experience && <p className="text-red-500 text-xs mt-1 text-right">{errors.Experience}</p>}
-                </div>
-              ) : (
-                <input type="text" value={formData.Experience || ""} readOnly className="w-full border border-gray-300 rounded-lg p-3 text-gray-700 text-right focus:outline-none bg-gray-100" />
-              )}
-            </div>
-            <div>
-              <label className="block text-gray-700 text-right mb-1">سنوات الخبرة (تلقائي)</label>
-              <input
-                type="text"
-                name="ExperienceYears"
-                value={formData.ExperienceYears || ""}
-                readOnly={true}
-                className="w-full border border-gray-300 rounded-lg p-3 text-gray-700 text-right focus:outline-none bg-gray-100 cursor-not-allowed"
-              />
-              {errors.ExperienceYears && <p className="text-red-500 text-xs mt-1 text-right">{errors.ExperienceYears}</p>}
-            </div>
-          </div>
-        </section>
-
-        {/* 4. المهارات (بدون laundryLevel) */}
-        <section className="mb-8">
-          <p className="text-xl font-semibold text-teal-800 mb-4 text-right">المهارات</p>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            {[
-              { label: "الغسيل", name: "washingLevel", value: formData.washingLevel },
-              { label: "الكوي", name: "ironingLevel", value: formData.ironingLevel },
-              { label: "التنظيف", name: "cleaningLevel", value: formData.cleaningLevel },
-              { label: "الطبخ", name: "cookingLevel", value: formData.cookingLevel },
-              { label: "الخياطة", name: "sewingLevel", value: formData.sewingLevel },
-              { label: "العناية بالأطفال", name: "childcareLevel", value: formData.childcareLevel },
-              { label: "العناية بالرضع", name: "babySitterLevel", value: formData.babySitterLevel },
-              { label: "رعاية كبار السن", name: "elderlycareLevel", value: formData.elderlycareLevel },
-              // { label: "الغسيل والكي", name: "laundryLevel", value: formData.laundryLevel }, // تم الحذف
-            ].map((field) => (
-              <div key={field.name}>
-                <label className="block text-gray-700 text-right mb-1">{field.label}</label>
-                {isEditing ? (
-                  <div className="relative w-full">
-                    <select
-                      name={field.name}
-                      value={field.value || ""}
-                      onChange={handleChange}
-                      dir="ltr"
-                      style={{ backgroundImage: 'none', WebkitAppearance: 'none', MozAppearance: 'none', appearance: 'none' }}
-                      className={`w-full border ${errors[field.name] ? 'border-red-500' : 'border-gray-300'} rounded-lg py-3 pr-3 pl-10 text-gray-700 text-right focus:outline-none focus:ring-2 focus:ring-teal-200 bg-white`}
-                    >
-                      <option value="">اختر المستوى</option>
-                      {skillLevels.map(level => <option key={level} value={level}>{level}</option>)}
-                    </select>
-                    <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center px-3 text-gray-700"><svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg></div>
-                    {errors[field.name] && <p className="text-red-500 text-xs mt-1 text-right">{errors[field.name]}</p>}
-                  </div>
-                ) : (
-                  <>
-                    <input type="text" name={field.name} value={field.value || ""} readOnly className="w-full border border-gray-300 rounded-lg p-3 text-gray-700 text-right focus:outline-none bg-gray-100" />
-                    {errors[field.name] && <p className="text-red-500 text-xs mt-1 text-right">{errors[field.name]}</p>}
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* 5. الراتب والمكتب */}
-        <section className="mb-8">
-          <p className="text-xl font-semibold text-teal-800 mb-4 text-right">اسم المكتب</p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {[
-              { label: "اسم المكتب", name: "officeName", value: formData.officeName },
-              { label: "الراتب", name: "salary", value: formData.salary },
-            ].map((field) => (
-              <div key={field.name}>
-                <label className="block text-gray-700 text-right mb-1">{field.label}</label>
-                {field.label === "اسم المكتب" && isEditing ? (
-                  <div className="relative w-full">
-                    <select 
-                      name={field.name} 
-                      value={field.value || ""} 
-                      onChange={handleChange} 
-                      dir="ltr" 
-                      disabled={!formData.Nationalitycopy}
-                      style={{ backgroundImage: 'none', WebkitAppearance: 'none', MozAppearance: 'none', appearance: 'none' }} 
-                      className="w-full border border-gray-300 rounded-lg py-3 pr-3 pl-10 text-gray-700 text-right focus:outline-none focus:ring-2 focus:ring-teal-200 bg-white disabled:bg-gray-100 disabled:cursor-not-allowed"
-                    >
-                      <option value="" disabled>
-                        {formData.Nationalitycopy ? 'اختر المكتب' : 'يرجى اختيار الجنسية أولاً'}
-                      </option>
-                      {filteredOffices.map((office) => <option key={office.id} value={office.office}>{office.office}</option>)}
-                    </select>
-                    <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center px-3 text-gray-700"><svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg></div>
-                    {formData.Nationalitycopy && filteredOffices.length === 0 && (
-                      <p className="text-yellow-600 text-xs mt-1 text-right">لا توجد مكاتب متاحة للجنسية المختارة</p>
+                      ▾
+                    </button>
+                    {profileCvMenuOpen && (
+                      <>
+                        <div className="fixed inset-0 z-40" onClick={() => setProfileCvMenuOpen(false)} />
+                        <div className="absolute left-0 top-full mt-1.5 w-44 bg-white border border-gray-200 rounded-xl shadow-xl z-50 overflow-hidden py-1 text-right">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setProfileCvMenuOpen(false);
+                              setDownloadingProfileCv(true);
+                              try {
+                                await downloadWorkerCvPdf(worker360 || formData);
+                              } finally {
+                                setDownloadingProfileCv(false);
+                              }
+                            }}
+                            className="w-full px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-teal-50 hover:text-[#1A4D4F] flex items-center gap-2 cursor-pointer"
+                          >
+                            <FaFilePdf className="text-[#1A4D4F]" />
+                            <span>تحميل مباشر (PDF)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setProfileCvMenuOpen(false);
+                              await printWorkerCvPdf(worker360 || formData);
+                            }}
+                            className="w-full px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-teal-50 hover:text-[#1A4D4F] flex items-center gap-2 cursor-pointer"
+                          >
+                            <FaPrint className="text-[#1A4D4F]" />
+                            <span>طباعة / معاينة</span>
+                          </button>
+                        </div>
+                      </>
                     )}
                   </div>
-                ) : field.label === "اسم المكتب" ? (
-                    <input type="text" value={field.value || ""} readOnly className="w-full border border-gray-300 rounded-lg p-3 text-gray-700 text-right focus:outline-none bg-gray-100" />
-                ) : (
-                  <>
+
+                  {/* Clean Secondary Actions Menu */}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileCvMenuOpen(false);
+                        setShowSettingsMenu((p) => !p);
+                      }}
+                      className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-gray-300 bg-white text-gray-700 text-xs font-bold hover:bg-gray-50 transition cursor-pointer"
+                    >
+                      <span>إجراءات</span>
+                      <span className="text-[10px]">▾</span>
+                    </button>
+
+                    {showSettingsMenu && (
+                      <>
+                        <div className="fixed inset-0 z-40" onClick={() => setShowSettingsMenu(false)} />
+                        <div className="absolute left-0 top-full mt-1.5 w-52 bg-white border border-gray-200 rounded-xl shadow-xl z-50 overflow-hidden py-1 text-right">
+                          {!hasExistingOrder && !activeOrd && (
+                            <button
+                              type="button"
+                              disabled={!isApproved}
+                              onClick={() => {
+                                setShowSettingsMenu(false);
+                                if (!isApproved) return;
+                                router.push(`/admin/order-form?type=add-available&homemaidId=${id}`);
+                              }}
+                              className={`w-full px-3.5 py-2.5 text-xs font-semibold flex items-center gap-2.5 transition ${
+                                isApproved
+                                  ? 'text-gray-700 hover:bg-teal-50 hover:text-[#1A4D4F] cursor-pointer'
+                                  : 'text-gray-400 cursor-not-allowed'
+                              }`}
+                            >
+                              <FaCheck className={isApproved ? 'text-emerald-600' : 'text-gray-300'} />
+                              <span>إنشاء طلب مباشر</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowSettingsMenu(false);
+                              if (isApproved) handleUnapprove();
+                              else handleApprove();
+                            }}
+                            className="w-full px-3.5 py-2.5 text-xs font-semibold text-gray-700 hover:bg-teal-50 hover:text-[#1A4D4F] flex items-center gap-2.5 transition cursor-pointer"
+                          >
+                            {isApproved ? (
+                              <>
+                                <FaTimes className="text-amber-600" />
+                                <span>إلغاء الاعتماد</span>
+                              </>
+                            ) : (
+                              <>
+                                <FaCheck className="text-emerald-600" />
+                                <span>اعتماد الملف</span>
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={stickyNotes.length >= MAX_STICKY_NOTES}
+                            onClick={() => {
+                              setShowSettingsMenu(false);
+                              if (stickyNotes.length < MAX_STICKY_NOTES) setShowStickyNoteModal(true);
+                            }}
+                            className={`w-full px-3.5 py-2.5 text-xs font-semibold flex items-center gap-2.5 border-t border-gray-100 transition ${
+                              stickyNotes.length >= MAX_STICKY_NOTES
+                                ? 'text-gray-400 cursor-not-allowed'
+                                : 'text-gray-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer'
+                            }`}
+                          >
+                            <FaFileAlt className={stickyNotes.length >= MAX_STICKY_NOTES ? 'text-gray-300' : 'text-amber-500'} />
+                            <span>
+                              إضافة ملاحظة لاصقة ({stickyNotes.length}/{MAX_STICKY_NOTES})
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowSettingsMenu(false);
+                              setShowConvertModal(true);
+                            }}
+                            className="w-full px-3.5 py-2.5 text-xs font-semibold text-gray-700 hover:bg-teal-50 hover:text-[#1A4D4F] flex items-center gap-2.5 border-t border-gray-100 transition cursor-pointer"
+                          >
+                            <FaExchangeAlt className="text-[#1A4D4F]" />
+                            <span>تحويل ({formData.contractType === 'recruitment' ? 'إلى تأجير' : 'إلى استقدام'})</span>
+                          </button>
+
+                          {((formData as any).bookingstatus === 'مغادرة خارجية' ||
+                            (formData as any).bookingstatus === 'مرحلة' ||
+                            (formData as any).bookingstatus === 'ترحيل' ||
+                            (formData as any).bookingstatus === 'غير لائقة طبيا' ||
+                            (formData as any).bookingstatus === 'غير لائقة طبياً') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowSettingsMenu(false);
+                                handleReactivate();
+                              }}
+                              className="w-full px-3.5 py-2.5 text-xs font-semibold text-orange-600 hover:bg-orange-50 flex items-center gap-2.5 border-t border-gray-100 transition cursor-pointer"
+                            >
+                              <FaUndo />
+                              <span>{isMaleProfile ? 'إعادة تنشيط العامل' : 'إعادة تنشيط العاملة'}</span>
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Integrated Underline Tabs + Subtle Completion Indicator */}
+              <div className="px-6 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-1 overflow-x-auto">
+                  {[
+                    {
+                      id: 'details' as const,
+                      label: ['male', 'm', 'ذكر', 'رجالي'].includes(String(formData.gender || '').toLowerCase().trim())
+                        ? 'البيانات الأساسية'
+                        : 'البيانات والمهارات',
+                      count: null,
+                    },
+                    { id: 'orders' as const, label: 'الطلبات والعقود', count: allOrders.length },
+                    { id: 'housing' as const, label: 'السكن والهروب', count: housingCount },
+                    { id: 'logs' as const, label: 'السجل والمالية', count: logsAndFinCount },
+                  ].map((tab) => {
+                    const active = profileTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setProfileTab(tab.id)}
+                        className={`relative py-3 px-3.5 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 transition cursor-pointer ${
+                          active
+                            ? 'border-[#1A4D4F] text-[#1A4D4F]'
+                            : 'border-transparent text-gray-500 hover:text-gray-800'
+                        }`}
+                      >
+                        <span>{tab.label}</span>
+                        {tab.count !== null && tab.count > 0 && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
+                              active ? 'bg-[#1A4D4F]/10 text-[#1A4D4F]' : 'bg-gray-100 text-gray-500'
+                            }`}
+                          >
+                            {tab.count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div
+                  className="hidden sm:flex items-center gap-2 py-2"
+                  title={missingLabels.length > 0 ? `ينقص: ${missingLabels.join('، ')}` : 'الملف مكتمل'}
+                >
+                  <span className="text-[11px] text-gray-400 font-medium">اكتمال الملف</span>
+                  <div className="w-20 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        completionPct === 100 ? 'bg-emerald-500' : completionPct >= 75 ? 'bg-[#1A4D4F]' : 'bg-amber-500'
+                      }`}
+                      style={{ width: `${completionPct}%` }}
+                    />
+                  </div>
+                  <span className="text-[11px] font-mono font-bold text-gray-700">{completionPct}%</span>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {profileTab === 'details' && (
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start" dir="rtl">
+            {/* Right Sidebar: Sticky Note Top Button + Compact Photos Card */}
+            <aside className="xl:col-span-3 space-y-4 xl:sticky xl:top-6">
+              <div className="bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden">
+                {/* زر إضافة ملاحظة بنفس الشكل والأسلوب في تتبع الطلب */}
+                <button
+                  type="button"
+                  onClick={() => setShowStickyNoteModal(true)}
+                  disabled={stickyNotes.length >= MAX_STICKY_NOTES}
+                  title={
+                    stickyNotes.length >= MAX_STICKY_NOTES
+                      ? 'تم الوصول للحد الأقصى (ملاحظتين)'
+                      : 'إضافة ملاحظة لاصقة على الملف'
+                  }
+                  className={`w-full flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-bold transition-colors border-b border-teal-900/20 ${
+                    stickyNotes.length >= MAX_STICKY_NOTES
+                      ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
+                      : 'bg-teal-800 hover:bg-teal-900 text-white cursor-pointer'
+                  }`}
+                >
+                  <svg
+                    className="w-4 h-4 shrink-0"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <circle cx="12" cy="12" r="10" />
+                    <path d="M8 12h8" />
+                    <path d="M12 8v8" />
+                  </svg>
+                  <span>
+                    {stickyNotes.length >= MAX_STICKY_NOTES
+                      ? `الحد الأقصى للملاحظات (${stickyNotes.length}/${MAX_STICKY_NOTES})`
+                      : `إضافة ملاحظة (${stickyNotes.length}/${MAX_STICKY_NOTES})`}
+                  </span>
+                </button>
+
+                <div className="p-4 space-y-4">
+
+                {[
+                  { id: 'Picture' as const, label: 'الصورة الشخصية', uploadType: 'profile' as const, required: true },
+                  { id: 'FullPicture' as const, label: 'صورة بالطول', uploadType: 'full' as const, required: false },
+                ].map((img) => {
+                  const url = (formData as any)[img.id] as string;
+                  const hasError = errors[img.id];
+                  return (
+                    <div
+                      key={img.id}
+                      className={`rounded-xl border ${hasError ? 'border-red-400' : 'border-gray-200'} bg-gray-50/60 p-3 space-y-2.5`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-gray-700">
+                          {img.label}
+                          {img.required && isEditing && <span className="text-red-500 mr-1">*</span>}
+                        </span>
+                        {url && (
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[11px] font-semibold text-[#1A4D4F] hover:underline"
+                          >
+                            عرض بالحجم الكامل
+                          </a>
+                        )}
+                      </div>
+
+                      <div className="w-full flex justify-center">
+                        {url ? (
+                          <img
+                            src={url}
+                            alt={img.label}
+                            className={`w-full rounded-lg border border-gray-200 bg-white ${
+                              img.id === 'Picture' ? 'aspect-square object-cover object-top' : 'max-h-64 object-contain'
+                            }`}
+                            onError={(e) => {
+                              e.currentTarget.src = '/images/img.jpeg';
+                            }}
+                          />
+                        ) : (
+                          <div className="w-full h-36 rounded-lg border border-dashed border-gray-300 bg-white flex items-center justify-center text-gray-400 text-xs">
+                            لا توجد صورة
+                          </div>
+                        )}
+                      </div>
+
+                      {isEditing && (
+                        <div className="pt-1">
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/jpg,image/png,image/webp"
+                            ref={imageInputRefs[img.id]}
+                            className="hidden"
+                            onChange={(e) => handleHomemaidImageChange(e, img.id, img.uploadType)}
+                          />
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              className="flex-1 h-8 text-xs font-bold bg-[#1A4D4F] text-white rounded-lg hover:bg-[#153e40] disabled:opacity-60 cursor-pointer"
+                              onClick={() => handleImageButtonClick(img.id)}
+                              disabled={imageUploading[img.id]}
+                            >
+                              {imageUploading[img.id] ? 'جاري الرفع...' : url ? 'تغيير الصورة' : 'رفع صورة'}
+                            </button>
+                            {url && (
+                              <button
+                                type="button"
+                                className="h-8 px-2.5 text-xs font-semibold bg-white text-red-600 rounded-lg border border-red-200 hover:bg-red-50 cursor-pointer"
+                                onClick={() => {
+                                  setFormData((prev) => ({ ...prev, [img.id]: '' }));
+                                  setImageFileNames((prev) => ({ ...prev, [img.id]: '' }));
+                                  setImageErrors((prev) => ({ ...prev, [img.id]: '' }));
+                                  setErrors((prev) => ({ ...prev, [img.id]: '' }));
+                                }}
+                              >
+                                إزالة
+                              </button>
+                            )}
+                          </div>
+                          {imageFileNames[img.id] && (
+                            <div className="mt-1.5 text-[11px] text-gray-500 truncate">{imageFileNames[img.id]}</div>
+                          )}
+                          {(imageErrors[img.id] || errors[img.id]) && (
+                            <div className="mt-1 text-[11px] text-red-600">
+                              {imageErrors[img.id] || errors[img.id]}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                </div>
+              </div>
+            </aside>
+
+            {/* Left Main Area: 4 Logically Grouped Cards */}
+            <div className="xl:col-span-9 space-y-5">
+              {/* Card 1: البيانات الشخصية والمواصفات */}
+              <section className="bg-white rounded-2xl border border-gray-200 shadow-2xs p-5">
+                <h2 className="text-sm font-bold text-[#1A4D4F] pb-3 mb-4 border-b border-gray-100">
+                  البيانات الشخصية والمواصفات
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {[
+                    { label: 'الاسم الكامل', name: 'Name', value: formData.Name, type: 'text' },
+                    { label: 'الجنس', name: 'gender', value: formData.gender, type: 'select', isGender: true },
+                    { label: 'الديانة', name: 'Religion', value: formData.Religion, type: 'select', options: religionOptions },
+                    { label: 'المهنة', name: 'professionId', value: formData.professionId, type: 'select', isProfession: true },
+                    { label: 'الجنسية', name: 'Nationalitycopy', value: formData.Nationalitycopy, type: 'select', isNationality: true },
+                    { label: 'الحالة الاجتماعية', name: 'maritalstatus', value: formData.maritalstatus, type: 'select', options: maritalStatusOptions },
+                    { label: 'تاريخ الميلاد', name: 'dateofbirth', value: formData.dateofbirth, type: isEditing ? 'date' : 'text', isLtr: true },
+                    { label: 'عدد الأطفال', name: 'childrenCount', value: formData.childrenCount, type: 'text', isLtr: true },
+                    { label: 'الطول (سم)', name: 'height', value: formData.height, type: 'text', isLtr: true },
+                    { label: 'الوزن (كجم)', name: 'weight', value: formData.weight, type: 'text', isLtr: true },
+                  ].map((field: any) => (
+                    <div key={field.name}>
+                      <label className="block text-xs font-semibold text-gray-500 mb-1.5">{field.label}</label>
+                      {isEditing && field.type === 'select' ? (
+                        <div className="relative w-full">
+                          <select
+                            name={field.name}
+                            value={field.value || ''}
+                            onChange={handleChange}
+                            style={{ backgroundImage: 'none', WebkitAppearance: 'none', MozAppearance: 'none', appearance: 'none' }}
+                            className={`w-full h-10 border ${errors[field.name] ? 'border-red-500' : 'border-gray-300'} rounded-xl pr-3 pl-9 text-sm text-gray-800 text-right focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-[#1A4D4F] bg-white cursor-pointer`}
+                          >
+                            <option value="" disabled>اختر {field.label}</option>
+                            {field.isNationality
+                              ? nationalities.map((nat) => <option key={nat.id} value={nat.Country}>{nat.Country}</option>)
+                              : field.isProfession
+                              ? professions.map((prof) => <option key={prof.id} value={prof.id}>{prof.name}</option>)
+                              : field.isGender
+                              ? [
+                                  { value: 'female', label: 'أنثى' },
+                                  { value: 'male', label: 'ذكر' },
+                                ].map((g) => <option key={g.value} value={g.value}>{g.label}</option>)
+                              : field.options?.map((option: string) => <option key={option} value={option}>{option}</option>)}
+                          </select>
+                          <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center px-3 text-gray-400">
+                            <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
+                          </div>
+                        </div>
+                      ) : (
+                        <input
+                          type={field.type === 'date' ? 'date' : 'text'}
+                          name={field.name}
+                          value={
+                            field.isProfession
+                              ? professions.find((p) => p.id === Number(field.value))?.name || ''
+                              : field.isGender
+                              ? field.value === 'male' ? 'ذكر' : field.value === 'female' ? 'أنثى' : 'غير محدد'
+                              : field.value || ''
+                          }
+                          onChange={field.type === 'date' ? handleChangeDate : handleChange}
+                          readOnly={!isEditing}
+                          dir={field.isLtr ? 'ltr' : undefined}
+                          className={`w-full h-10 border ${errors[field.name] ? 'border-red-500' : 'border-gray-200'} rounded-xl px-3 text-sm text-gray-800 ${field.isLtr ? 'text-right font-mono' : 'text-right'} focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-[#1A4D4F] ${isEditing ? 'bg-white border-gray-300' : 'bg-gray-50/80'}`}
+                        />
+                      )}
+                      {errors[field.name] && <p className="text-red-500 text-xs mt-1">{errors[field.name]}</p>}
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {/* Card 2: الجواز والتواصل والتعاقد (grouped together!) */}
+              <section className="bg-white rounded-2xl border border-gray-200 shadow-2xs p-5">
+                <h2 className="text-sm font-bold text-[#1A4D4F] pb-3 mb-4 border-b border-gray-100">
+                  الجواز والتواصل والتعاقد
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-500 mb-1.5">رقم جواز السفر</label>
                     <input
                       type="text"
-                      name={field.name}
-                      value={field.value || ""}
+                      name="Passportnumber"
+                      value={formData.Passportnumber || ''}
                       onChange={handleChange}
                       readOnly={!isEditing}
-                      inputMode={field.name === "salary" ? "numeric" : undefined}
-                      pattern={field.name === "salary" ? "[0-9]*" : undefined}
-                      className={`w-full border ${errors[field.name] ? 'border-red-500' : 'border-gray-300'} rounded-lg p-3 text-gray-700 text-right focus:outline-none focus:ring-2 focus:ring-teal-200 ${isEditing ? "bg-white" : "bg-gray-100"}`}
+                      dir="ltr"
+                      className={`w-full h-10 border ${errors.Passportnumber ? 'border-red-500' : 'border-gray-200'} rounded-xl px-3 text-sm font-mono text-gray-800 text-right focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-[#1A4D4F] ${isEditing ? 'bg-white border-gray-300' : 'bg-gray-50/80'}`}
                     />
-                    {errors[field.name] && <p className="text-red-500 text-xs mt-1 text-right">{errors[field.name]}</p>}
-                  </>
+                    {errors.Passportnumber && <p className="text-red-500 text-xs mt-1">{errors.Passportnumber}</p>}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-500 mb-1.5">بداية الجواز</label>
+                    <input
+                      type={isEditing ? 'date' : 'text'}
+                      name="passportStartDate"
+                      value={formData.passportStartDate || ''}
+                      onChange={handleChangeDate}
+                      readOnly={!isEditing}
+                      dir="ltr"
+                      className={`w-full h-10 border ${errors.passportStartDate ? 'border-red-500' : 'border-gray-200'} rounded-xl px-3 text-sm font-mono text-gray-800 text-right focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-[#1A4D4F] ${isEditing ? 'bg-white border-gray-300' : 'bg-gray-50/80'}`}
+                    />
+                    {errors.passportStartDate && <p className="text-red-500 text-xs mt-1">{errors.passportStartDate}</p>}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-500 mb-1.5">نهاية الجواز</label>
+                    <input
+                      type={isEditing ? 'date' : 'text'}
+                      name="passportEndDate"
+                      value={formData.passportEndDate || ''}
+                      onChange={handleChangeDate}
+                      readOnly={!isEditing}
+                      dir="ltr"
+                      className={`w-full h-10 border ${errors.passportEndDate ? 'border-red-500' : 'border-gray-200'} rounded-xl px-3 text-sm font-mono text-gray-800 text-right focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-[#1A4D4F] ${isEditing ? 'bg-white border-gray-300' : 'bg-gray-50/80'}`}
+                    />
+                    {errors.passportEndDate && <p className="text-red-500 text-xs mt-1">{errors.passportEndDate}</p>}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-500 mb-1.5">رقم الجوال</label>
+                    <input
+                      type="text"
+                      name="phone"
+                      value={formData.phone || ''}
+                      onChange={handleChange}
+                      readOnly={!isEditing}
+                      dir="ltr"
+                      className={`w-full h-10 border ${errors.phone ? 'border-red-500' : 'border-gray-200'} rounded-xl px-3 text-sm font-mono text-gray-800 text-right focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-[#1A4D4F] ${isEditing ? 'bg-white border-gray-300' : 'bg-gray-50/80'}`}
+                    />
+                    {errors.phone && <p className="text-red-500 text-xs mt-1">{errors.phone}</p>}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-500 mb-1.5">المكتب الخارجي</label>
+                    {isEditing ? (
+                      <div className="relative w-full">
+                        <select
+                          name="officeName"
+                          value={formData.officeName || ''}
+                          onChange={handleChange}
+                          disabled={!formData.Nationalitycopy}
+                          style={{ backgroundImage: 'none', WebkitAppearance: 'none', MozAppearance: 'none', appearance: 'none' }}
+                          className="w-full h-10 border border-gray-300 rounded-xl pr-3 pl-9 text-sm text-gray-800 text-right focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-[#1A4D4F] bg-white disabled:bg-gray-100 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          <option value="" disabled>
+                            {formData.Nationalitycopy ? 'اختر المكتب' : 'يرجى اختيار الجنسية أولاً'}
+                          </option>
+                          {filteredOffices.map((office) => (
+                            <option key={office.id} value={office.office}>{office.office}</option>
+                          ))}
+                        </select>
+                        <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center px-3 text-gray-400">
+                          <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
+                        </div>
+                      </div>
+                    ) : (
+                      <input
+                        type="text"
+                        value={formData.officeName || ''}
+                        readOnly
+                        className="w-full h-10 border border-gray-200 rounded-xl px-3 text-sm text-gray-800 text-right bg-gray-50/80 focus:outline-none"
+                      />
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-500 mb-1.5">الراتب الشهري (ر.س)</label>
+                    <input
+                      type="text"
+                      name="salary"
+                      value={isEditing ? formData.salary || '' : formData.salary ? formatCleanSalary(formData.salary) : ''}
+                      onChange={handleChange}
+                      readOnly={!isEditing}
+                      dir="ltr"
+                      inputMode="numeric"
+                      className={`w-full h-10 border ${errors.salary ? 'border-red-500' : 'border-gray-200'} rounded-xl px-3 text-sm font-mono font-bold text-[#1A4D4F] text-right focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-[#1A4D4F] ${isEditing ? 'bg-white border-gray-300' : 'bg-gray-50/80'}`}
+                    />
+                    {errors.salary && <p className="text-red-500 text-xs mt-1">{errors.salary}</p>}
+                  </div>
+                </div>
+              </section>
+
+              {/* Card 3: التعليم واللغات والخبرة (combined cleanly!) */}
+              <section className="bg-white rounded-2xl border border-gray-200 shadow-2xs p-5">
+                <h2 className="text-sm font-bold text-[#1A4D4F] pb-3 mb-4 border-b border-gray-100">
+                  التعليم واللغات والخبرة
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {[
+                    { label: 'المستوى التعليمي', name: 'Education', value: formData.Education, options: educationOptions },
+                    { label: 'اللغة العربية', name: 'ArabicLanguageLeveL', value: formData.ArabicLanguageLeveL, options: skillLevels },
+                    { label: 'اللغة الإنجليزية', name: 'EnglishLanguageLevel', value: formData.EnglishLanguageLevel, options: skillLevels },
+                  ].map((field) => (
+                    <div key={field.name}>
+                      <label className="block text-xs font-semibold text-gray-500 mb-1.5">{field.label}</label>
+                      {isEditing ? (
+                        <div className="relative w-full">
+                          <select
+                            name={field.name}
+                            value={field.value || ''}
+                            onChange={handleChange}
+                            style={{ backgroundImage: 'none', WebkitAppearance: 'none', MozAppearance: 'none', appearance: 'none' }}
+                            className={`w-full h-10 border ${errors[field.name] ? 'border-red-500' : 'border-gray-300'} rounded-xl pr-3 pl-9 text-sm text-gray-800 text-right focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-[#1A4D4F] bg-white cursor-pointer`}
+                          >
+                            <option value="" disabled>اختر {field.label}</option>
+                            {field.options?.map((option) => <option key={option} value={option}>{option}</option>)}
+                          </select>
+                          <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center px-3 text-gray-400">
+                            <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
+                          </div>
+                        </div>
+                      ) : (
+                        <input
+                          type="text"
+                          value={field.value || ''}
+                          readOnly
+                          className="w-full h-10 border border-gray-200 rounded-xl px-3 text-sm text-gray-800 text-right bg-gray-50/80 focus:outline-none"
+                        />
+                      )}
+                      {errors[field.name] && <p className="text-red-500 text-xs mt-1">{errors[field.name]}</p>}
+                    </div>
+                  ))}
+
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-500 mb-1.5">مستوى الخبرة</label>
+                    {isEditing ? (
+                      <div className="relative w-full">
+                        <select
+                          name="Experience"
+                          value={formData.Experience || ''}
+                          onChange={handleExperienceChange}
+                          style={{ backgroundImage: 'none', WebkitAppearance: 'none', MozAppearance: 'none', appearance: 'none' }}
+                          className={`w-full h-10 border ${errors.Experience ? 'border-red-500' : 'border-gray-300'} rounded-xl pr-3 pl-9 text-sm text-gray-800 text-right focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-[#1A4D4F] bg-white cursor-pointer`}
+                        >
+                          <option value="">اختر الخبرة</option>
+                          {experienceOptions.map((exp) => <option key={exp} value={exp}>{exp}</option>)}
+                        </select>
+                        <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center px-3 text-gray-400">
+                          <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
+                        </div>
+                      </div>
+                    ) : (
+                      <input
+                        type="text"
+                        value={formData.Experience || ''}
+                        readOnly
+                        className="w-full h-10 border border-gray-200 rounded-xl px-3 text-sm text-gray-800 text-right bg-gray-50/80 focus:outline-none"
+                      />
+                    )}
+                    {errors.Experience && <p className="text-red-500 text-xs mt-1">{errors.Experience}</p>}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-500 mb-1.5">سنوات الخبرة</label>
+                    <input
+                      type="text"
+                      name="ExperienceYears"
+                      value={formData.ExperienceYears || ''}
+                      readOnly
+                      className="w-full h-10 border border-gray-200 rounded-xl px-3 text-sm text-gray-800 text-right bg-gray-50/80 focus:outline-none cursor-not-allowed"
+                    />
+                  </div>
+                </div>
+              </section>
+
+              {/* Card 4: المهارات (مخفية للعمالة الرجالية) */}
+              {!['male', 'm', 'ذكر', 'رجالي'].includes(String(formData.gender || '').toLowerCase().trim()) && (
+                <section className="bg-white rounded-2xl border border-gray-200 shadow-2xs p-5 space-y-5">
+                  <div>
+                    <h2 className="text-sm font-bold text-[#1A4D4F] pb-3 mb-4 border-b border-gray-100">
+                      المهارات
+                    </h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                      {[
+                        { label: 'الغسيل', name: 'washingLevel', value: formData.washingLevel },
+                        { label: 'الكوي', name: 'ironingLevel', value: formData.ironingLevel },
+                        { label: 'التنظيف', name: 'cleaningLevel', value: formData.cleaningLevel },
+                        { label: 'الطبخ', name: 'cookingLevel', value: formData.cookingLevel },
+                        { label: 'الخياطة', name: 'sewingLevel', value: formData.sewingLevel },
+                        { label: 'العناية بالأطفال', name: 'childcareLevel', value: formData.childcareLevel },
+                        { label: 'العناية بالرضع', name: 'babySitterLevel', value: formData.babySitterLevel },
+                        { label: 'رعاية كبار السن', name: 'elderlycareLevel', value: formData.elderlycareLevel },
+                      ].map((field) => (
+                        <div key={field.name}>
+                          <label className="block text-xs font-semibold text-gray-500 mb-1.5">{field.label}</label>
+                          {isEditing ? (
+                            <div className="relative w-full">
+                              <select
+                                name={field.name}
+                                value={field.value || ''}
+                                onChange={handleChange}
+                                style={{ backgroundImage: 'none', WebkitAppearance: 'none', MozAppearance: 'none', appearance: 'none' }}
+                                className={`w-full h-10 border ${errors[field.name] ? 'border-red-500' : 'border-gray-300'} rounded-xl pr-3 pl-9 text-xs text-gray-800 text-right focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-[#1A4D4F] bg-white cursor-pointer`}
+                              >
+                                <option value="">اختر المستوى</option>
+                                {skillLevels.map((level) => <option key={level} value={level}>{level}</option>)}
+                              </select>
+                              <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center px-3 text-gray-400">
+                                <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
+                              </div>
+                            </div>
+                          ) : (
+                            <input
+                              type="text"
+                              value={field.value || ''}
+                              readOnly
+                              className="w-full h-10 border border-gray-200 rounded-xl px-3 text-xs text-gray-800 text-right bg-gray-50/80 focus:outline-none"
+                            />
+                          )}
+                          {errors[field.name] && <p className="text-red-500 text-xs mt-1">{errors[field.name]}</p>}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ===== Tab 2: الطلبات والعقود ===== */}
+        {profileTab === 'orders' && (
+          <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden" dir="rtl">
+            <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+              <h2 className="text-base font-bold text-gray-900">الطلبات والعقود المرتبطة</h2>
+              <span className="text-xs font-semibold text-gray-500">
+                الإجمالي: {(worker360?.NewOrder || []).length}
+              </span>
+            </div>
+            {(worker360?.NewOrder || []).length === 0 ? (
+              <div className="p-12 text-center text-sm text-gray-500">
+                لا توجد طلبات أو عقود مسجّلة لهذا الملف حتى الآن.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-right text-sm">
+                  <thead>
+                    <tr className="bg-[#1A4D4F] text-white text-xs">
+                      <th className="px-4 py-3">رقم الطلب</th>
+                      <th className="px-4 py-3">رقم العقد</th>
+                      <th className="px-4 py-3">العميل</th>
+                      <th className="px-4 py-3">تاريخ العقد</th>
+                      <th className="px-4 py-3">الحالة</th>
+                      <th className="px-4 py-3 text-center">تتبع</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(worker360?.NewOrder || []).map((ord: any) => {
+                      const st = String(ord.bookingstatus || '').toLowerCase();
+                      const isCancelled = st === 'cancelled' || st === 'rejected';
+                      return (
+                        <tr key={ord.id} className="hover:bg-gray-50">
+                          <td className="px-4 py-3 font-mono font-bold text-teal-800">#{ord.id}</td>
+                          <td className="px-4 py-3 font-mono text-gray-800">
+                            {ord.arrivals?.[0]?.InternalmusanedContract || '—'}
+                          </td>
+                          <td className="px-4 py-3 font-semibold text-gray-900">
+                            {ord.client?.fullname || ord.ClientName || 'غير محدد'}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-gray-600" dir="ltr">
+                            {ord.arrivals?.[0]?.DateOfApplication
+                              ? formatToInputDate(ord.arrivals[0].DateOfApplication)
+                              : ord.createdAt
+                                ? formatToInputDate(ord.createdAt)
+                                : '—'}
+                          </td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
+                                isCancelled
+                                  ? 'bg-red-50 text-red-700'
+                                  : 'bg-teal-50 text-teal-800'
+                              }`}
+                            >
+                              {ord.bookingstatus || 'تحت الإجراء'}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-center">
+                            <button
+                              type="button"
+                              onClick={() => router.push(`/admin/track_order/${ord.id}`)}
+                              className="px-3 py-1 rounded-lg bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 text-xs font-bold cursor-pointer"
+                            >
+                              فتح التتبع
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ===== Tab 3: السكن والهروب ونقل الكفالة ===== */}
+        {profileTab === 'housing' && (
+          <div className="space-y-4" dir="rtl">
+            {/* Housing records */}
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-5">
+              <h2 className="text-base font-bold text-gray-900 mb-3">سجلات السكن والمغادرة</h2>
+              {(worker360?.inHouse || []).length === 0 ? (
+                <p className="text-sm text-gray-500">لا توجد سجلات تسكين لهذا الملف.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {(worker360?.inHouse || []).map((h: any, idx: number) => (
+                    <div key={h.id || idx} className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 text-xs space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-teal-900">السبب: {h.Reason || 'غير محدد'}</span>
+                        <span className="font-mono text-gray-500" dir="ltr">
+                          {h.houseentrydate ? formatToInputDate(h.houseentrydate) : '—'}
+                        </span>
+                      </div>
+                      {h.Details && <p className="text-gray-700">{h.Details}</p>}
+                      {h.deparatureHousingDate && (
+                        <p className="text-amber-700 font-semibold">
+                          تاريخ مغادرة السكن: {formatToInputDate(h.deparatureHousingDate)}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Escape reports */}
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-5">
+              <h2 className="text-base font-bold text-gray-900 mb-3">بلاغات الهروب</h2>
+              {(worker360?.workerEscapes || []).length === 0 ? (
+                <p className="text-sm text-gray-500">لا توجد بلاغات هروب مسجّلة.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {(worker360?.workerEscapes || []).map((esc: any) => (
+                    <div key={esc.id} className="p-3.5 rounded-xl bg-red-50/50 border border-red-200 text-xs space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-red-800">
+                          بلاغ #{esc.id} — {esc.escapeType}
+                        </span>
+                        <span className="font-mono text-gray-600" dir="ltr">
+                          {esc.escapeDate ? formatToInputDate(esc.escapeDate) : '—'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3 text-gray-700">
+                        <span>العميل: {esc.client?.fullname || '—'}</span>
+                        <span>•</span>
+                        <span>{esc.isWithinWarranty ? 'ضمن الضمان' : 'خارج الضمان'}</span>
+                      </div>
+                      {esc.notes && <p className="text-gray-600">{esc.notes}</p>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Transfer Sponsorship */}
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-5">
+              <h2 className="text-base font-bold text-gray-900 mb-3">نقل الكفالة</h2>
+              {!worker360?.transferSponsorShips ? (
+                <p className="text-sm text-gray-500">لا توجد معاملات نقل كفالة مسجّلة.</p>
+              ) : (
+                <div className="p-3.5 rounded-xl bg-teal-50/50 border border-teal-200 text-xs grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div>
+                    <span className="text-gray-500">الكفيل السابق: </span>
+                    <strong className="text-gray-900">{worker360.transferSponsorShips.OldClient?.fullname || '—'}</strong>
+                  </div>
+                  <div>
+                    <span className="text-gray-500">الكفيل الجديد: </span>
+                    <strong className="text-gray-900">{worker360.transferSponsorShips.NewClient?.fullname || '—'}</strong>
+                  </div>
+                  <div>
+                    <span className="text-gray-500">الحالة: </span>
+                    <strong className="text-teal-800">{worker360.transferSponsorShips.TransferingDate ? 'مكتمل' : 'قيد الإجراء'}</strong>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ===== Tab 4: السجل الزمني والموقف المالي ===== */}
+        {profileTab === 'logs' && (
+          <div className="space-y-5" dir="rtl">
+            <section className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+              <div className="px-5 py-4 border-b border-gray-100">
+                <h2 className="text-base font-bold text-gray-900">سجل الأنشطة والتعديلات</h2>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-[#1A4D4F] text-white text-xs">
+                      <th className="px-4 py-3 text-right">التاريخ</th>
+                      <th className="px-4 py-3 text-right">الحالة</th>
+                      <th className="px-4 py-3 text-right">التفاصيل</th>
+                      <th className="px-4 py-3 text-right">المستخدم</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {formData.logs.length > 0 ? (
+                      formData.logs.map((log) => (
+                        <tr key={log.id} className="hover:bg-gray-50">
+                          <td className="px-4 py-3 text-right font-mono text-xs">{getDate(log.createdAt)}</td>
+                          <td className="px-4 py-3 text-right font-semibold text-gray-900">{log?.Status}</td>
+                          <td className="px-4 py-3 text-right text-gray-700">{log?.Details || 'غير متوفر'}</td>
+                          <td className="px-4 py-3 text-right text-gray-600">{log.user?.username || log.userId || 'غير متوفر'}</td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={4} className="text-center p-6 text-gray-500">لا توجد سجلات متاحة</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {worker360?.canViewFinancials && (
+              <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+                <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+                  <h2 className="text-base font-bold text-gray-900">قيود رسوم المكتب الخارجي</h2>
+                  <span className="text-xs text-gray-500">
+                    {(worker360?.officeFinancialFees || []).length} حركة
+                  </span>
+                </div>
+                {(worker360?.officeFinancialFees || []).length === 0 ? (
+                  <div className="p-8 text-center text-sm text-gray-500">
+                    لا توجد قيود رسوم مكتب خارجي مسجّلة لهذا الملف.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-right text-xs">
+                      <thead>
+                        <tr className="bg-[#1A4D4F] text-white">
+                          <th className="px-4 py-3">التاريخ</th>
+                          <th className="px-4 py-3">العقد / العميل</th>
+                          <th className="px-4 py-3">البيان</th>
+                          <th className="px-4 py-3">المبلغ ($)</th>
+                          <th className="px-4 py-3">المبلغ (ر.س)</th>
+                          <th className="px-4 py-3">الترحيل لدفترة</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {(worker360?.officeFinancialFees || []).map((f: any) => {
+                          const isDebit = Number(f.debit || 0) > 0 && Number(f.credit || 0) === 0;
+                          const usd = isDebit ? Number(f.debit || 0) : Number(f.credit || 0);
+                          const sar = Math.round(usd * 3.75 * 100) / 100;
+                          return (
+                            <tr key={f.id} className="hover:bg-gray-50">
+                              <td className="px-4 py-3 font-mono" dir="ltr">
+                                {f.date ? formatToInputDate(f.date) : '—'}
+                              </td>
+                              <td className="px-4 py-3">
+                                <div className="font-bold text-gray-900">{f.contractNumber || `#${f.orderId || ''}`}</div>
+                                <div className="text-gray-500">{f.clientName || '—'}</div>
+                              </td>
+                              <td className="px-4 py-3 text-gray-700 whitespace-pre-line">{f.description || f.payment}</td>
+                              <td className="px-4 py-3 font-mono font-bold text-gray-800" dir="ltr">
+                                ${usd.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                              </td>
+                              <td className="px-4 py-3 font-mono font-bold text-teal-800" dir="ltr">
+                                {sar.toLocaleString('en-US', { maximumFractionDigits: 2 })} SAR
+                              </td>
+                              <td className="px-4 py-3">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full font-bold ${
+                                    f.isJournalPosted
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : 'bg-amber-50 text-amber-800'
+                                  }`}
+                                >
+                                  {f.isJournalPosted ? `مرحّل (#${f.daftraJournalId || ''})` : 'بانتظار الترحيل'}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </div>
-            ))}
+            )}
           </div>
-        </section>
-
-        {/* 6. الملاحظات */}
-        <section className="mb-8">
-          <p className="text-xl font-semibold text-teal-800 mb-4 text-right">الملاحظات</p>
-          <div className="bg-white border border-gray-300 rounded-lg p-4 shadow-sm">
-            <textarea
-              name="notes"
-              value={formData.notes || ""}
-              onChange={handleChange}
-              readOnly={!isEditing}
-              rows={6}
-              placeholder="أضف ملاحظات هنا..."
-              className={`w-full border border-gray-300 rounded-lg p-3 text-gray-700 text-right focus:outline-none focus:ring-2 focus:ring-teal-200 ${isEditing ? "bg-white" : "bg-gray-100"} resize-none`}
-            />
-            {errors.notes && <p className="text-red-500 text-xs mt-1 text-right">{errors.notes}</p>}
-          </div>
-        </section>
-
-        {/* 7. سجل الأنشطة */}
-        <section>
-          <p className="text-xl font-semibold text-teal-800 mb-4 text-right">سجل الأنشطة</p>
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse bg-white shadow-md rounded-lg">
-              <thead>
-                <tr className="bg-teal-800 text-white">
-                  <th className="border border-gray-300 p-3 text-right">التاريخ</th>
-                  <th className="border border-gray-300 p-3 text-right">الحالة</th>
-                  <th className="border border-gray-300 p-3 text-right">التفاصيل</th>
-                                    <th className="border border-gray-300 p-3 text-right">المستخدم</th>
-                </tr>
-              </thead>
-              <tbody>
-                {formData.logs.length > 0 ? (
-                  formData.logs.map((log) => (
-                    <tr key={log.id} className="hover:bg-gray-50">
-                      <td className="border border-gray-300 p-3 text-right">{getDate(log.createdAt)}</td>
-                      <td className="border border-gray-300 p-3 text-right">{log?.Status}</td>
-                      <td className="border border-gray-300 p-3 text-right">{log?.Details || "غير متوفر"}</td>
-                      <td className="border border-gray-300 p-3 text-right">{log.user?.username || log.userId || "غير متوفر"}</td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={4} className="text-center p-4 text-gray-500">لا توجد سجلات متاحة</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
+        )}
 
         {/* مودال الحجز */}
         {showBookingModal && (
           <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
             <div className="bg-white rounded-lg p-6 w-96 max-w-md mx-4">
-              <h3 className="text-xl font-bold text-teal-800 mb-4 text-right">حجز العاملة</h3>
+              <h3 className="text-xl font-bold text-teal-800 mb-4 text-right">{isMaleProfile ? 'حجز العامل' : 'حجز العاملة'}</h3>
               <div className="mb-4">
                 <label className="block text-gray-700 text-right mb-2">اختر العميل</label>
                 <select
@@ -2139,7 +2869,7 @@ function HomeMaidInfo() {
                 </div>
                 <div>
                   <h3 className="text-xl font-bold text-teal-800">تحويل نوع التعاقد</h3>
-                  <p className="text-sm text-gray-500">تغيير نوع التعاقد للعاملة</p>
+                  <p className="text-sm text-gray-500">{isMaleProfile ? 'تغيير نوع التعاقد للعامل' : 'تغيير نوع التعاقد للعاملة'}</p>
                 </div>
               </div>
 
@@ -2232,6 +2962,77 @@ function HomeMaidInfo() {
           title={alertModal.title}
           message={alertModal.message}
         />
+
+        {/* مودال إضافة ملاحظة لاصقة */}
+        {showStickyNoteModal && (
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-[1px] z-[9999] flex items-center justify-center p-4"
+            dir="rtl"
+            onClick={() => setShowStickyNoteModal(false)}
+          >
+            <div
+              className="bg-white rounded-2xl shadow-2xl border border-gray-200 max-w-md w-full p-6 text-right"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
+                <div className="flex items-center gap-2">
+                  <span className="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center">
+                    <FaFileAlt className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <h3 className="text-base font-bold text-gray-900">إضافة ملاحظة لاصقة</h3>
+                    <p className="text-[11px] text-gray-500">
+                      تظهر في أعلى ملف {isMaleProfile ? 'العامل' : 'العاملة'} بحد أقصى ملاحظتين ({stickyNotes.length}/{MAX_STICKY_NOTES})
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowStickyNoteModal(false)}
+                  className="p-1 text-gray-400 hover:text-gray-700 cursor-pointer"
+                >
+                  <FaTimes />
+                </button>
+              </div>
+
+              <form onSubmit={handleAddStickyNote} className="space-y-4">
+                <div>
+                  <textarea
+                    value={stickyNoteText}
+                    onChange={(e) => setStickyNoteText(e.target.value.slice(0, MAX_STICKY_NOTE_LENGTH))}
+                    rows={4}
+                    required
+                    placeholder="اكتب الملاحظة اللاصقة هنا..."
+                    className="w-full rounded-xl border border-amber-300 bg-amber-50/70 p-3 text-sm text-amber-950 focus:outline-none focus:ring-2 focus:ring-amber-400 resize-none"
+                  />
+                  <div className="mt-1 flex items-center justify-between text-[11px] text-gray-500">
+                    <span>تُوثَّق تلقائياً في سجل الأنشطة</span>
+                    <span dir="ltr" className="font-mono">
+                      {stickyNoteText.length} / {MAX_STICKY_NOTE_LENGTH}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowStickyNoteModal(false)}
+                    className="px-4 py-2 rounded-xl border border-gray-300 text-xs font-bold text-gray-700 hover:bg-gray-50 cursor-pointer"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingStickyNote || !stickyNoteText.trim()}
+                    className="px-4 py-2 rounded-xl bg-[#1A4D4F] text-white text-xs font-bold hover:bg-[#153e40] disabled:opacity-50 cursor-pointer"
+                  >
+                    {savingStickyNote ? 'جاري الحفظ...' : 'إضافة الملاحظة'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
       {/* Crop Modal - Simple Version with Sliders */}
       {cropModal.isOpen && (

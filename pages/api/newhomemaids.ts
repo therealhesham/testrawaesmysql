@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import prisma from './globalprisma';
 import { jwtDecode } from 'jwt-decode';
 import { getPageTitleArabic } from '../../lib/pageTitleHelper';
+import { normalizeWorkerDisplayOrder } from '../../lib/workerDisplayOrder';
 
 // دالة مساعدة لحفظ التعديلات في systemUserLogs
 async function logToSystemLogs(
@@ -119,17 +120,9 @@ if(!findUser?.role?.permissions || !(findUser.role.permissions as any)?.["إدا
 }
 console.log(req.body)
 
-// جلب أعلى displayOrder من الجدول
-const maxDisplayOrder = await prisma.homemaid.findFirst({
-  orderBy: {
-    displayOrder: 'desc'
-  },
-  select: {
-    displayOrder: true
-  }
-});
-
-const newDisplayOrder = maxDisplayOrder?.displayOrder ? maxDisplayOrder.displayOrder + 1 : 1;
+// العاملة الجديدة تُنشأ غير معتمدة فتبدأ بترتيب 0 (في نهاية قائمة بانتظار الاعتماد)
+// وعند اعتمادها تنتقل تلقائياً لأقرب ترتيب متاح في قائمة المتوفرة للحجز
+const newDisplayOrder = 0;
 
 // -------------------------------------------------------
 // التحقق من عدم تكرار رقم الجواز
@@ -220,6 +213,14 @@ const newHomemaid = await prisma.homemaid.create({
 });
 
 console.log('✅ تم إنشاء العاملة بنجاح:', { id: newHomemaid.id, name: newHomemaid.Name });
+
+try {
+  const g = String(newHomemaid.gender || '').toLowerCase();
+  const genderMode: 'male' | 'female' = ['male', 'm', 'ذكر', 'رجالي'].includes(g) ? 'male' : 'female';
+  await normalizeWorkerDisplayOrder(genderMode, 'recruitment');
+} catch (normErr) {
+  console.error('Error normalizing displayOrder after create:', normErr);
+}
 
 // تسجيل العملية في system logs و model logs
 console.log('📝 بدء تسجيل السجلات للعاملة الجديدة...');
