@@ -43,16 +43,43 @@ function Bell() {
 
   )
 }
-function MachineLearningIcon() {
+function MachineLearningIcon(props: React.SVGProps<SVGSVGElement>) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
       viewBox="0 0 24 24"
-      fill="currentColor"
-      className="w-6 h-6"
+      fill="none"
+      className={props.className || "w-6 h-6"}
+      {...props}
     >
-      <path d="M12 2a2 2 0 00-2 2v2a2 2 0 104 0V4a2 2 0 00-2-2zM4 8a2 2 0 00-2 2v4a2 2 0 004 0v-4a2 2 0 00-2-2zM20 8a2 2 0 00-2 2v4a2 2 0 004 0v-4a2 2 0 00-2-2zM8 18a2 2 0 00-2 2v2a2 2 0 104 0v-2a2 2 0 00-2-2zM16 18a2 2 0 00-2 2v2a2 2 0 104 0v-2a2 2 0 00-2-2z" />
-      <path d="M12 8a4 4 0 00-4 4h8a4 4 0 00-4-4z" />
+      {/* Rounded AI badge outline */}
+      <rect
+        x="2.25"
+        y="4.25"
+        width="19.5"
+        height="15.5"
+        rx="4"
+        stroke="currentColor"
+        strokeWidth="1.75"
+      />
+      {/* Crisp bold "AI" typography */}
+      <text
+        x="11.2"
+        y="15.1"
+        textAnchor="middle"
+        fill="currentColor"
+        fontSize="9.2"
+        fontWeight="800"
+        fontFamily="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        letterSpacing="0.3"
+      >
+        AI
+      </text>
+      {/* Sparkle accent at top-right */}
+      <path
+        d="M19.2 1.6L19.85 3.35L21.6 4L19.85 4.65L19.2 6.4L18.55 4.65L16.8 4L18.55 3.35L19.2 1.6Z"
+        fill="currentColor"
+      />
     </svg>
   );
 }

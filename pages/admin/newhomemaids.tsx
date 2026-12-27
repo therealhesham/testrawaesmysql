@@ -10,8 +10,36 @@ import Style from 'styles/Home.module.css';
 import { jwtDecode } from 'jwt-decode';
 import prisma from 'pages/api/globalprisma';
 import jsPDF from 'jspdf';
-import PhoneInput, { parsePhoneNumber } from 'react-phone-number-input';
-import 'react-phone-number-input/style.css';
+
+const PHONE_COUNTRY_PREFIXES: Array<{
+  dial: string;
+  country: string;
+  label: string;
+  aliases: string[];
+}> = [
+  { dial: '+966', country: 'Saudi Arabia', label: 'السعودية (+966)', aliases: ['saudi', 'السعودية'] },
+  { dial: '+92', country: 'Pakistan', label: 'باكستان (+92)', aliases: ['pakistan', 'باكستان'] },
+  { dial: '+91', country: 'India', label: 'الهند (+91)', aliases: ['india', 'الهند'] },
+  { dial: '+63', country: 'Philippines', label: 'الفلبين (+63)', aliases: ['philippines', 'الفلبين', 'فلبين'] },
+  { dial: '+880', country: 'Bangladesh', label: 'بنغلاديش (+880)', aliases: ['bangladesh', 'بنجلاديش', 'بنغلاديش'] },
+  { dial: '+254', country: 'Kenya', label: 'كينيا (+254)', aliases: ['kenya', 'كينيا'] },
+  { dial: '+251', country: 'Ethiopia', label: 'إثيوبيا (+251)', aliases: ['ethiopia', 'إثيوبيا', 'اثيوبيا'] },
+  { dial: '+256', country: 'Uganda', label: 'أوغندا (+256)', aliases: ['uganda', 'أوغندا', 'اوغندا'] },
+  { dial: '+94', country: 'Sri Lanka', label: 'سريلانكا (+94)', aliases: ['sri lanka', 'srilanka', 'سريلانكا', 'سيرلانكا'] },
+  { dial: '+62', country: 'Indonesia', label: 'إندونيسيا (+62)', aliases: ['indonesia', 'إندونيسيا', 'اندونيسيا'] },
+  { dial: '+977', country: 'Nepal', label: 'نيبال (+977)', aliases: ['nepal', 'نيبال'] },
+  { dial: '+257', country: 'Burundi', label: 'بوروندي (+257)', aliases: ['burundi', 'بوروندي'] },
+  { dial: '+255', country: 'Tanzania', label: 'تنزانيا (+255)', aliases: ['tanzania', 'تنزانيا'] },
+  { dial: '+249', country: 'Sudan', label: 'السودان (+249)', aliases: ['sudan', 'السودان'] },
+  { dial: '+20', country: 'Egypt', label: 'مصر (+20)', aliases: ['egypt', 'مصر'] },
+  { dial: '+212', country: 'Morocco', label: 'المغرب (+212)', aliases: ['morocco', 'المغرب'] },
+  { dial: '+967', country: 'Yemen', label: 'اليمن (+967)', aliases: ['yemen', 'اليمن'] },
+  { dial: '+233', country: 'Ghana', label: 'غانا (+233)', aliases: ['ghana', 'غانا'] },
+  { dial: '+234', country: 'Nigeria', label: 'نيجيريا (+234)', aliases: ['nigeria', 'نيجيريا'] },
+  { dial: '+232', country: 'Sierra Leone', label: 'سيراليون (+232)', aliases: ['sierra leone', 'سيراليون'] },
+  { dial: '+261', country: 'Madagascar', label: 'مدغشقر (+261)', aliases: ['madagascar', 'مدغشقر'] },
+  { dial: '+84', country: 'Vietnam', label: 'فيتنام (+84)', aliases: ['vietnam', 'فيتنام'] },
+];
 
 interface Props {
   error?: string;
@@ -122,30 +150,41 @@ const [professions, setProfessions] = useState<Array<{ id: number; name: string;
   }, [allOffices]);
 
   // تحديد كود الدولة الافتراضي لرقم الجوال تلقائياً حسب الجنسية المختارة
-  const phoneDefaultCountry = React.useMemo(() => {
-    const low = String(formData.nationality || '').toLowerCase();
-    if (/kenya|كينيا/.test(low)) return 'KE';
-    if (/ethiopia|إثيوبيا|اثيوبيا/.test(low)) return 'ET';
-    if (/uganda|أوغندا|اوغندا/.test(low)) return 'UG';
-    if (/philippines|الفلبين|فلبين/.test(low)) return 'PH';
-    if (/bangladesh|بنجلاديش|بنغلاديش/.test(low)) return 'BD';
-    if (/india|الهند/.test(low)) return 'IN';
-    if (/pakistan|باكستان/.test(low)) return 'PK';
-    if (/sri\s*lanka|سريلانكا|سيرلانكا/.test(low)) return 'LK';
-    if (/indonesia|إندونيسيا|اندونيسيا/.test(low)) return 'ID';
-    if (/nepal|نيبال/.test(low)) return 'NP';
-    if (/burundi|بوروندي/.test(low)) return 'BI';
-    if (/tanzania|تنزانيا/.test(low)) return 'TZ';
-    if (/sudan|السودان/.test(low)) return 'SD';
-    if (/egypt|مصر/.test(low)) return 'EG';
-    if (/morocco|المغرب/.test(low)) return 'MA';
-    if (/yemen|اليمن/.test(low)) return 'YE';
-    if (/ghana|غانا/.test(low)) return 'GH';
-    if (/nigeria|نيجيريا/.test(low)) return 'NG';
-    if (/sierra\s*leone|سيراليون/.test(low)) return 'SL';
-    if (/madagascar|مدغشقر/.test(low)) return 'MG';
-    if (/vietnam|فيتنام/.test(low)) return 'VN';
-    return 'SA';
+  const [phoneDialCode, setPhoneDialCode] = useState<string>('+966');
+  const [phoneLocalNumber, setPhoneLocalNumber] = useState<string>('');
+  const [phoneDialMenuOpen, setPhoneDialMenuOpen] = useState<boolean>(false);
+  const phoneDialDropdownRef = useRef<HTMLDivElement>(null);
+
+  // قائمة بادئات الجوال مقتصرة على السعودية + البلدان المتوفرة فعلياً في النظام فقط
+  const activePhonePrefixes = React.useMemo(() => {
+    if (activeOfficeCountries.length === 0) return PHONE_COUNTRY_PREFIXES;
+    const countryNames = activeOfficeCountries.map((c) => c.country.toLowerCase());
+    return PHONE_COUNTRY_PREFIXES.filter((p) => {
+      if (p.dial === '+966' || p.dial === phoneDialCode) return true;
+      return countryNames.some((cn) => p.aliases.some((a) => cn.includes(a)));
+    });
+  }, [activeOfficeCountries, phoneDialCode]);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (phoneDialDropdownRef.current && !phoneDialDropdownRef.current.contains(e.target as Node)) {
+        setPhoneDialMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  useEffect(() => {
+    const low = String(formData.nationality || '').toLowerCase().trim();
+    if (!low) return;
+    const matched = PHONE_COUNTRY_PREFIXES.find((p) => p.aliases.some((a) => low.includes(a)));
+    if (matched) {
+      setPhoneDialCode(matched.dial);
+      if (phoneLocalNumber.trim()) {
+        setFormData((prev) => ({ ...prev, mobile: `${matched.dial}${phoneLocalNumber.trim()}` }));
+      }
+    }
   }, [formData.nationality]);
 
   // فحص مبكر لتكرار رقم الجواز أثناء الإدخال
@@ -186,16 +225,42 @@ const [professions, setProfessions] = useState<Array<{ id: number; name: string;
       currentOffice &&
       (currentOffice.Country || '').toLowerCase().trim() === countryVal.toLowerCase().trim();
 
+    // تحديث بادئة وعلم رقم الجوال فوراً لتطابق الدولة المختارة
+    const lowCountry = String(countryVal || '').toLowerCase().trim();
+    const matchedDial = PHONE_COUNTRY_PREFIXES.find((p) =>
+      p.aliases.some((a) => lowCountry.includes(a))
+    );
+    if (matchedDial) {
+      setPhoneDialCode(matchedDial.dial);
+    }
+
     setFormData((prev) => ({
       ...prev,
       nationality: countryVal,
       officeName: keepOffice ? prev.officeName : '',
+      ...(matchedDial && phoneLocalNumber.trim()
+        ? { mobile: `${matchedDial.dial}${phoneLocalNumber.trim()}` }
+        : {}),
     }));
     setErrors((prev) => ({ ...prev, nationality: '' }));
     setNationalityMenuOpen(false);
   };
 
   const isMale = formData.gender === 'male';
+
+  const filteredProfessions = React.useMemo(() => {
+    const target = isMale ? 'male' : 'female';
+    const matching = professions.filter((p) => {
+      const g = String(p.gender || '').toLowerCase().trim();
+      if (!g) return true;
+      return g === target;
+    });
+    return matching.length > 0 ? matching : professions;
+  }, [professions, isMale]);
+
+  const maritalStatusOptionsForGender = isMale
+    ? ['Single - أعزب', 'Married - متزوج', 'Divorced - مطلق']
+    : ['Single - عازبة', 'Married - متزوجة', 'Divorced - مطلقة'];
 
   const fileInputRefs = {
     Picture: useRef<HTMLInputElement>(null),
@@ -237,6 +302,21 @@ const [professions, setProfessions] = useState<Array<{ id: number; name: string;
       } else {
         setFormData((prev) => ({ ...prev, [id]: filteredValue }));
       }
+    } else if (id === 'gender') {
+      const nextIsMale = filteredValue === 'male';
+      const currentProf = professions.find((p) => String(p.id) === String(formData.professionId));
+      const keepProf = !currentProf?.gender || currentProf.gender === filteredValue;
+      const ms = formData.maritalStatus;
+      let nextMarital = ms;
+      if (ms.startsWith('Single')) nextMarital = nextIsMale ? 'Single - أعزب' : 'Single - عازبة';
+      else if (ms.startsWith('Married')) nextMarital = nextIsMale ? 'Married - متزوج' : 'Married - متزوجة';
+      else if (ms.startsWith('Divorced')) nextMarital = nextIsMale ? 'Divorced - مطلق' : 'Divorced - مطلقة';
+      setFormData((prev) => ({
+        ...prev,
+        gender: filteredValue,
+        professionId: keepProf ? prev.professionId : '',
+        maritalStatus: nextMarital,
+      }));
     } else if (id === 'professionId') {
       const selectedProf = professions.find(p => p.id === parseInt(value));
       const profGender = selectedProf?.gender === 'male' || selectedProf?.gender === 'female' ? selectedProf.gender : null;
@@ -254,8 +334,20 @@ const [professions, setProfessions] = useState<Array<{ id: number; name: string;
     setErrors((prev) => ({ ...prev, [id]: '' }));
   };
 
-  const handlePhoneChange = (value: string | undefined) => {
-    setFormData((prev) => ({ ...prev, mobile: value || '' }));
+  const handlePhoneLocalChange = (raw: string) => {
+    const digits = raw.replace(/[^0-9]/g, '');
+    setPhoneLocalNumber(digits);
+    setFormData((prev) => ({ ...prev, mobile: digits ? `${phoneDialCode}${digits}` : '' }));
+    setErrors((prev) => ({ ...prev, mobile: '' }));
+  };
+
+  const handleSelectDialCode = (dial: string) => {
+    setPhoneDialCode(dial);
+    setPhoneDialMenuOpen(false);
+    setFormData((prev) => ({
+      ...prev,
+      mobile: phoneLocalNumber ? `${dial}${phoneLocalNumber}` : '',
+    }));
     setErrors((prev) => ({ ...prev, mobile: '' }));
   };
 
@@ -267,7 +359,67 @@ const [professions, setProfessions] = useState<Array<{ id: number; name: string;
     setErrors((prev) => ({ ...prev, [`skill-${skill}`]: '' }));
   };
 
-  const allowedHomemaidImageTypes = ['image/jpeg', 'image/png'];
+  const allowedHomemaidImageTypes = ['image/jpeg', 'image/png', 'image/webp'];
+
+const uploadHomemaidImageFile = async (
+  file: File,
+  fieldId: 'Picture' | 'FullPicture',
+  type: 'profile' | 'full'
+) => {
+  if (!allowedHomemaidImageTypes.includes(file.type)) {
+    setErrors((prev) => ({ ...prev, [fieldId]: 'نوع الصورة غير مدعوم (JPEG و PNG و WEBP فقط)' }));
+    setFileUploaded((prev) => ({ ...prev, [fieldId]: false }));
+    setFileNames((prev) => ({ ...prev, [fieldId]: '' }));
+    setFormData((prev) => ({ ...prev, [fieldId]: '' }));
+    return;
+  }
+
+  // عرض معاينة فورية للصورة قبل الرفع
+  const previewUrl = URL.createObjectURL(file);
+  setFormData((prev) => ({ ...prev, [fieldId]: previewUrl }));
+  setFileNames((prev) => ({ ...prev, [fieldId]: file.name || `pasted-${type}.png` }));
+  setErrors((prev) => ({ ...prev, [fieldId]: '' }));
+
+  try {
+    const res = await fetch(`/api/upload-homemaid-image?type=${type}`);
+    if (!res.ok) {
+      throw new Error('فشل في الحصول على رابط رفع الصورة');
+    }
+
+    const { url, filePath } = await res.json();
+
+    const uploadRes = await fetch(url, {
+      method: 'PUT',
+      body: file,
+      headers: {
+        'Content-Type': file.type || 'image/png',
+        'x-amz-acl': 'public-read',
+      },
+    });
+
+    if (!uploadRes.ok) {
+      throw new Error('فشل في رفع الصورة');
+    }
+
+    // تحديث الرابط بعد الرفع الناجح
+    URL.revokeObjectURL(previewUrl);
+    setFormData((prev) => ({ ...prev, [fieldId]: filePath }));
+    setErrors((prev) => ({ ...prev, [fieldId]: '' }));
+    setFileUploaded((prev) => ({ ...prev, [fieldId]: true }));
+
+    const ref = fileInputRefs[fieldId];
+    if (ref?.current) {
+      ref.current.value = '';
+    }
+  } catch (error: any) {
+    console.error('Error uploading homemaid image:', error);
+    URL.revokeObjectURL(previewUrl);
+    setErrors((prev) => ({ ...prev, [fieldId]: error.message || 'حدث خطأ أثناء رفع الصورة' }));
+    setFileUploaded((prev) => ({ ...prev, [fieldId]: false }));
+    setFileNames((prev) => ({ ...prev, [fieldId]: '' }));
+    setFormData((prev) => ({ ...prev, [fieldId]: '' }));
+  }
+};
 
 const handleHomemaidImageChange = async (
   e: React.ChangeEvent<HTMLInputElement>,
@@ -282,61 +434,66 @@ const handleHomemaidImageChange = async (
     setFormData((prev) => ({ ...prev, [fieldId]: '' }));
     return;
   }
+  await uploadHomemaidImageFile(files[0], fieldId, type);
+};
 
-  const file = files[0];
-  if (!allowedHomemaidImageTypes.includes(file.type)) {
-    setErrors((prev) => ({ ...prev, [fieldId]: 'نوع الصورة غير مدعوم (JPEG و PNG فقط)' }));
-    setFileUploaded((prev) => ({ ...prev, [fieldId]: false }));
-    setFileNames((prev) => ({ ...prev, [fieldId]: '' }));
-    setFormData((prev) => ({ ...prev, [fieldId]: '' }));
-    return;
-  }
-
-  // عرض معاينة فورية للصورة قبل الرفع
-  const previewUrl = URL.createObjectURL(file);
-  setFormData((prev) => ({ ...prev, [fieldId]: previewUrl }));
-  setFileNames((prev) => ({ ...prev, [fieldId]: file.name }));
-
+// لصق صورة مباشرة من الحافظة عند الضغط على زر "لصق صورة"
+const handlePasteImageFromClipboard = async (
+  fieldId: 'Picture' | 'FullPicture',
+  type: 'profile' | 'full'
+) => {
   try {
-    const res = await fetch(`/api/upload-homemaid-image?type=${type}`);
-    if (!res.ok) {
-      throw new Error('فشل في الحصول على رابط رفع الصورة');
+    if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+      setErrors((prev) => ({
+        ...prev,
+        [fieldId]: 'المتصفح لا يدعم القراءة المباشرة — اضغط Ctrl+V للصق الصورة مباشرة',
+      }));
+      return;
     }
-
-    const { url, filePath } = await res.json();
-
-    const uploadRes = await fetch(url, {
-      method: 'PUT',
-      body: file,
-      headers: {
-        'Content-Type': file.type,
-        'x-amz-acl': 'public-read',
-      },
-    });
-
-    if (!uploadRes.ok) {
-      throw new Error('فشل في رفع الصورة');
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      const imgType = item.types.find((t) => t.startsWith('image/'));
+      if (imgType) {
+        const blob = await item.getType(imgType);
+        const ext = imgType.includes('jpeg') ? 'jpg' : imgType.includes('webp') ? 'webp' : 'png';
+        const pastedFile = new File([blob], `pasted-${type}-${Date.now()}.${ext}`, {
+          type: imgType,
+        });
+        await uploadHomemaidImageFile(pastedFile, fieldId, type);
+        return;
+      }
     }
-
-    // تحديث الرابط بعد الرفع الناجح
-    URL.revokeObjectURL(previewUrl); // تنظيف الرابط المؤقت
-    setFormData((prev) => ({ ...prev, [fieldId]: filePath }));
-    setErrors((prev) => ({ ...prev, [fieldId]: '' }));
-    setFileUploaded((prev) => ({ ...prev, [fieldId]: true }));
-
-    const ref = fileInputRefs[fieldId];
-    if (ref?.current) {
-      ref.current.value = '';
-    }
-  } catch (error: any) {
-    console.error('Error uploading homemaid image:', error);
-    URL.revokeObjectURL(previewUrl); // تنظيف الرابط المؤقت في حالة الخطأ
-    setErrors((prev) => ({ ...prev, [fieldId]: error.message || 'حدث خطأ أثناء رفع الصورة' }));
-    setFileUploaded((prev) => ({ ...prev, [fieldId]: false }));
-    setFileNames((prev) => ({ ...prev, [fieldId]: '' }));
-    setFormData((prev) => ({ ...prev, [fieldId]: '' }));
+    setErrors((prev) => ({ ...prev, [fieldId]: 'لا توجد صورة منسوخة في الحافظة حالياً' }));
+  } catch {
+    setErrors((prev) => ({
+      ...prev,
+      [fieldId]: 'يرجى السماح بالوصول للحافظة أو الضغط على Ctrl+V للصق الصورة مباشرة',
+    }));
   }
 };
+
+// دعم اللصق السريع بـ Ctrl+V في أي مكان داخل الصفحة لرفع الصورة الشخصية (أو الطولية إن كانت الشخصية مرفوعة)
+useEffect(() => {
+  const onPaste = (e: ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.startsWith('image/')) {
+        const pastedFile = items[i].getAsFile();
+        if (pastedFile) {
+          e.preventDefault();
+          const targetField: 'Picture' | 'FullPicture' =
+            formData.Picture && !formData.FullPicture ? 'FullPicture' : 'Picture';
+          const targetType: 'profile' | 'full' = targetField === 'Picture' ? 'profile' : 'full';
+          uploadHomemaidImageFile(pastedFile, targetField, targetType);
+          break;
+        }
+      }
+    }
+  };
+  window.addEventListener('paste', onPaste);
+  return () => window.removeEventListener('paste', onPaste);
+}, [formData.Picture, formData.FullPicture]);
   const handleButtonClick = (fileId: string) => {
     const ref = fileInputRefs[fileId as keyof typeof fileInputRefs];
     if (ref && ref.current) {
@@ -454,18 +611,9 @@ const handleHomemaidImageChange = async (
     }
 
     if (formData.mobile) {
-      try {
-        const phoneNumber = parsePhoneNumber(formData.mobile);
-        if (phoneNumber && phoneNumber.nationalNumber) {
-           const len = phoneNumber.nationalNumber.length;
-           if (len < 9 || len > 10) {
-              newErrors.mobile = 'رقم الجوال يجب أن يتكون من 9 أو 10 أرقام (بدون الكود)';
-           } 
-        } else {
-             newErrors.mobile = 'رقم الجوال غير صحيح';
-        }
-      } catch (e) {
-           newErrors.mobile = 'رقم الجوال غير صحيح';
+      const localDigits = phoneLocalNumber.replace(/[^0-9]/g, '');
+      if (localDigits.length < 7 || localDigits.length > 12) {
+        newErrors.mobile = 'رقم الجوال يجب أن يتكون من 7 إلى 12 رقماً (بدون كود الدولة)';
       }
     }
 
@@ -627,6 +775,8 @@ const handleHomemaidImageChange = async (
         FullPicture: '',
         professionId: '',
       });
+      setPhoneLocalNumber('');
+      setPhoneDialCode('+966');
       setFileUploaded({
         Picture: false,
         FullPicture: false,
@@ -638,7 +788,7 @@ const handleHomemaidImageChange = async (
         FullPicture: '',
       });
       setErrors({});
-      setModalMessage('تم إضافة العاملة بنجاح!');
+      setModalMessage(isMale ? 'تمت إضافة العامل بنجاح!' : 'تمت إضافة العاملة بنجاح!');
       setShowSuccessModal(true);
     } catch (error) {
       console.error('Error submitting form:', error);
@@ -796,7 +946,7 @@ const handleHomemaidImageChange = async (
                     className="bg-[#1A4D4F] text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-[#164044] transition-colors cursor-pointer"
                     onClick={() => router.push(`/admin/homemaidinfo?id=${createdWorkerId}`)}
                   >
-                    فتح ملف العاملة الآن
+                    {isMale ? 'فتح ملف العامل الآن' : 'فتح ملف العاملة الآن'}
                   </button>
                 )}
                 <button
@@ -807,7 +957,7 @@ const handleHomemaidImageChange = async (
                     setCreatedWorkerId(null);
                   }}
                 >
-                  إضافة عاملة أخرى
+                  {isMale ? 'إضافة عامل آخر' : 'إضافة عاملة أخرى'}
                 </button>
               </div>
             </div>
@@ -911,6 +1061,8 @@ const handleHomemaidImageChange = async (
                       });
                       setFileUploaded({ Picture: false, FullPicture: false });
                       setFileNames({ Picture: '', FullPicture: '' });
+                      setPhoneLocalNumber('');
+                      setPhoneDialCode('+966');
                       if (fileInputRefs.Picture.current) fileInputRefs.Picture.current.value = '';
                       if (fileInputRefs.FullPicture.current) fileInputRefs.FullPicture.current.value = '';
                       setErrors({});
@@ -983,32 +1135,61 @@ const handleHomemaidImageChange = async (
                                 alt={file.label}
                                 className={`w-full ${file.heightClass} rounded-lg border border-gray-200 bg-white`}
                               />
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleButtonClick(file.id)}
+                                  className="h-8 rounded-lg border border-gray-300 bg-white text-xs font-bold text-gray-700 hover:bg-gray-50 hover:text-[#1A4D4F] transition-colors cursor-pointer"
+                                >
+                                  تغيير الصورة
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handlePasteImageFromClipboard(
+                                      file.id,
+                                      file.id === 'Picture' ? 'profile' : 'full'
+                                    )
+                                  }
+                                  className="h-8 rounded-lg border border-[#1A4D4F]/30 bg-teal-50/70 text-xs font-bold text-[#1A4D4F] hover:bg-teal-100/70 transition-colors cursor-pointer"
+                                >
+                                  لصق بديلة
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
                               <button
                                 type="button"
                                 onClick={() => handleButtonClick(file.id)}
-                                className="w-full h-8 rounded-lg border border-gray-300 bg-white text-xs font-bold text-gray-700 hover:bg-gray-50 hover:text-[#1A4D4F] transition-colors cursor-pointer"
+                                className={`w-full py-6 px-3 rounded-xl border-2 border-dashed flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer ${
+                                  errors[file.id]
+                                    ? 'border-red-400 bg-red-50/40 text-red-600'
+                                    : 'border-gray-300 bg-white hover:border-[#1A4D4F]/60 hover:bg-teal-50/30 text-gray-500'
+                                }`}
                               >
-                                تغيير الصورة
+                                <div className="w-10 h-10 rounded-xl bg-[#1A4D4F]/10 text-[#1A4D4F] flex items-center justify-center">
+                                  <Upload className="w-5 h-5" />
+                                </div>
+                                <span className="text-xs font-bold text-gray-700">اضغط لاختيار {file.label}</span>
+                                <span className="text-[10px] text-gray-400">أو الصق مباشرة بـ Ctrl+V</span>
+                                {fileNames[file.id] && (
+                                  <span className="text-[11px] text-[#1A4D4F] truncate max-w-full">{fileNames[file.id]}</span>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handlePasteImageFromClipboard(
+                                    file.id,
+                                    file.id === 'Picture' ? 'profile' : 'full'
+                                  )
+                                }
+                                className="w-full h-8 rounded-lg border border-[#1A4D4F]/30 bg-teal-50/60 hover:bg-teal-100/70 text-[#1A4D4F] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                              >
+                                <span>لصق صورة من الحافظة</span>
                               </button>
                             </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleButtonClick(file.id)}
-                              className={`w-full py-7 px-3 rounded-xl border-2 border-dashed flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer ${
-                                errors[file.id]
-                                  ? 'border-red-400 bg-red-50/40 text-red-600'
-                                  : 'border-gray-300 bg-white hover:border-[#1A4D4F]/60 hover:bg-teal-50/30 text-gray-500'
-                              }`}
-                            >
-                              <div className="w-10 h-10 rounded-xl bg-[#1A4D4F]/10 text-[#1A4D4F] flex items-center justify-center">
-                                <Upload className="w-5 h-5" />
-                              </div>
-                              <span className="text-xs font-bold text-gray-700">اضغط لاختيار {file.label}</span>
-                              {fileNames[file.id] && (
-                                <span className="text-[11px] text-[#1A4D4F] truncate max-w-full">{fileNames[file.id]}</span>
-                              )}
-                            </button>
                           )}
                           {errors[file.id] && <p className="text-red-500 text-xs font-medium">{errors[file.id]}</p>}
                         </div>
@@ -1078,7 +1259,10 @@ const handleHomemaidImageChange = async (
                           </button>
 
                           {nationalityMenuOpen && (
-                            <div className="absolute right-0 top-full mt-1.5 w-full max-h-64 overflow-y-auto bg-white border border-gray-200 rounded-xl shadow-2xl py-1 z-50">
+                            <div
+                              style={{ zIndex: 9999 }}
+                              className="absolute right-0 top-full mt-1.5 w-full max-h-64 overflow-y-auto bg-white border border-gray-200 rounded-xl shadow-2xl py-1"
+                            >
                               {activeOfficeCountries.length === 0 ? (
                                 <div className="px-3 py-2.5 text-xs text-gray-400 text-center">
                                   لا توجد دول لها مكاتب خارجية مضافة
@@ -1091,7 +1275,16 @@ const handleHomemaidImageChange = async (
                                     <button
                                       key={country}
                                       type="button"
-                                      onClick={() => handleSelectNationality(country)}
+                                      onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        handleSelectNationality(country);
+                                      }}
+                                      onClick={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        handleSelectNationality(country);
+                                      }}
                                       className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-teal-50/70 transition-colors cursor-pointer ${
                                         active ? 'bg-teal-50 text-[#1A4D4F] font-bold' : 'text-gray-700'
                                       }`}
@@ -1188,7 +1381,7 @@ const handleHomemaidImageChange = async (
                             }`}
                           >
                             <option value="" disabled>اختر الحالة</option>
-                            {maritalStatusOptions.map((status) => (
+                            {maritalStatusOptionsForGender.map((status) => (
                               <option key={status} value={status}>{status}</option>
                             ))}
                           </select>
@@ -1301,7 +1494,7 @@ const handleHomemaidImageChange = async (
                             }`}
                           >
                             <option value="" disabled>اختر المهنة</option>
-                            {professions.map((prof) => (
+                            {filteredProfessions.map((prof) => (
                               <option key={prof.id} value={prof.id}>{prof.name}</option>
                             ))}
                           </select>
@@ -1409,15 +1602,90 @@ const handleHomemaidImageChange = async (
                         <label htmlFor="mobile" className="text-xs font-bold text-gray-600 mb-1.5">
                           رقم الجوال <span className="text-[10px] font-normal text-gray-400">(اختياري)</span>
                         </label>
-                        <PhoneInput
-                          key={`phone-${phoneDefaultCountry}`}
-                          international
-                          defaultCountry={phoneDefaultCountry as any}
-                          value={formData.mobile}
-                          onChange={handlePhoneChange}
-                          placeholder="أدخل رقم الجوال"
-                          className={`phone-input-custom ${errors.mobile ? 'border-red-500' : ''}`}
-                        />
+                        {(() => {
+                          const currentDialObj =
+                            PHONE_COUNTRY_PREFIXES.find((p) => p.dial === phoneDialCode) ||
+                            PHONE_COUNTRY_PREFIXES[0];
+                          const flagUrl = getCountryFlagUrl(currentDialObj.country);
+                          return (
+                            <div className="flex items-stretch gap-2" dir="ltr">
+                              <div className="relative shrink-0" ref={phoneDialDropdownRef}>
+                                <button
+                                  type="button"
+                                  onClick={() => setPhoneDialMenuOpen((prev) => !prev)}
+                                  className="h-10 px-2.5 rounded-lg border border-gray-300 bg-gray-50/70 hover:bg-white hover:border-[#1A4D4F]/50 flex items-center gap-1.5 text-xs font-bold text-gray-800 transition-colors cursor-pointer"
+                                >
+                                  {flagUrl && (
+                                    <img
+                                      src={flagUrl}
+                                      alt={currentDialObj.country}
+                                      className="w-5 h-3.5 object-cover rounded-[2px] border border-gray-200 shrink-0"
+                                    />
+                                  )}
+                                  <span className="tabular-nums">{currentDialObj.dial}</span>
+                                  <ChevronDown className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                                </button>
+                                {phoneDialMenuOpen && (
+                                  <div
+                                    dir="rtl"
+                                    style={{ zIndex: 9999 }}
+                                    className="absolute left-0 top-full mt-1 w-56 max-h-60 overflow-y-auto bg-white rounded-xl border border-gray-200 shadow-lg py-1"
+                                  >
+                                    {activePhonePrefixes.map((item) => {
+                                      const itemFlag = getCountryFlagUrl(item.country);
+                                      const active = item.dial === phoneDialCode;
+                                      return (
+                                        <button
+                                          key={`${item.dial}-${item.country}`}
+                                          type="button"
+                                          onMouseDown={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            handleSelectDialCode(item.dial);
+                                          }}
+                                          onClick={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            handleSelectDialCode(item.dial);
+                                          }}
+                                          className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-xs text-right transition-colors cursor-pointer ${
+                                            active
+                                              ? 'bg-teal-50 text-[#1A4D4F] font-bold'
+                                              : 'text-gray-700 hover:bg-gray-50'
+                                          }`}
+                                        >
+                                          <div className="flex items-center gap-2 min-w-0">
+                                            {itemFlag && (
+                                              <img
+                                                src={itemFlag}
+                                                alt={item.country}
+                                                className="w-5 h-3.5 object-cover rounded-[2px] border border-gray-200 shrink-0"
+                                              />
+                                            )}
+                                            <span className="truncate">{item.label}</span>
+                                          </div>
+                                          {active && <Check className="w-3.5 h-3.5 text-[#1A4D4F] shrink-0" />}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                              <input
+                                id="mobile"
+                                type="tel"
+                                inputMode="numeric"
+                                dir="ltr"
+                                value={phoneLocalNumber}
+                                onChange={(e) => handlePhoneLocalChange(e.target.value)}
+                                placeholder="5xxxxxxxx"
+                                className={`flex-1 min-w-0 h-10 px-3 rounded-lg border text-sm bg-gray-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/20 focus:border-[#1A4D4F] text-left tabular-nums ${
+                                  errors.mobile ? 'border-red-500' : 'border-gray-300'
+                                }`}
+                              />
+                            </div>
+                          );
+                        })()}
                         {errors.mobile && <p className="text-red-500 text-xs mt-1">{errors.mobile}</p>}
                       </div>
                     </div>
@@ -1540,47 +1808,49 @@ const handleHomemaidImageChange = async (
                     </div>
                   </div>
 
-                  {/* Card 4: Skills */}
-                  <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-5">
-                    <h2 className="text-sm font-bold text-gray-900 mb-4 pb-2.5 border-b border-gray-100">
-                      المهارات
-                    </h2>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                      {[
-                        { id: 'cookingLevel', label: 'الطبخ', required: !isMale },
-                        { id: 'washingLevel', label: 'الغسيل', required: !isMale },
-                        { id: 'ironingLevel', label: 'الكوي', required: !isMale },
-                        { id: 'cleaningLevel', label: 'التنظيف', required: !isMale },
-                        { id: 'sewingLevel', label: 'الخياطة', required: !isMale },
-                        { id: 'elderlycareLevel', label: 'رعاية كبار السن', required: !isMale },
-                        { id: 'childcareLevel', label: 'العناية بالأطفال', required: !isMale },
-                        { id: 'BabySitterLevel', label: 'العناية بالرضع', required: !isMale },
-                      ].map((skill) => (
-                        <div className="flex flex-col" key={skill.id}>
-                          <label htmlFor={skill.id} className="text-xs font-bold text-gray-600 mb-1.5">
-                            {skill.label} {skill.required && <span className="text-red-500">*</span>}
-                          </label>
-                          <div className="relative" dir="rtl">
-                            <select
-                              id={skill.id}
-                              value={formData[skill.id as keyof typeof formData] as string}
-                              onChange={handleChange}
-                              className={`w-full h-10 appearance-none pr-3 pl-9 rounded-lg border text-sm bg-gray-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/20 focus:border-[#1A4D4F] text-right cursor-pointer ${
-                                errors[skill.id] ? 'border-red-500' : 'border-gray-300'
-                              }`}
-                            >
-                              <option value="" disabled>اختر المستوى</option>
-                              {skillLevels.map((level) => (
-                                <option key={level} value={level}>{level}</option>
-                              ))}
-                            </select>
-                            <ChevronDown className="w-4 h-4 pointer-events-none text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  {/* Card 4: Skills (Hidden for male workers) */}
+                  {!isMale && (
+                    <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-5">
+                      <h2 className="text-sm font-bold text-gray-900 mb-4 pb-2.5 border-b border-gray-100">
+                        المهارات
+                      </h2>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        {[
+                          { id: 'cookingLevel', label: 'الطبخ', required: true },
+                          { id: 'washingLevel', label: 'الغسيل', required: true },
+                          { id: 'ironingLevel', label: 'الكوي', required: true },
+                          { id: 'cleaningLevel', label: 'التنظيف', required: true },
+                          { id: 'sewingLevel', label: 'الخياطة', required: true },
+                          { id: 'elderlycareLevel', label: 'رعاية كبار السن', required: true },
+                          { id: 'childcareLevel', label: 'العناية بالأطفال', required: true },
+                          { id: 'BabySitterLevel', label: 'العناية بالرضع', required: true },
+                        ].map((skill) => (
+                          <div className="flex flex-col" key={skill.id}>
+                            <label htmlFor={skill.id} className="text-xs font-bold text-gray-600 mb-1.5">
+                              {skill.label} {skill.required && <span className="text-red-500">*</span>}
+                            </label>
+                            <div className="relative" dir="rtl">
+                              <select
+                                id={skill.id}
+                                value={formData[skill.id as keyof typeof formData] as string}
+                                onChange={handleChange}
+                                className={`w-full h-10 appearance-none pr-3 pl-9 rounded-lg border text-sm bg-gray-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1A4D4F]/20 focus:border-[#1A4D4F] text-right cursor-pointer ${
+                                  errors[skill.id] ? 'border-red-500' : 'border-gray-300'
+                                }`}
+                              >
+                                <option value="" disabled>اختر المستوى</option>
+                                {skillLevels.map((level) => (
+                                  <option key={level} value={level}>{level}</option>
+                                ))}
+                              </select>
+                              <ChevronDown className="w-4 h-4 pointer-events-none text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                            </div>
+                            {errors[skill.id] && <p className="text-red-500 text-xs mt-1">{errors[skill.id]}</p>}
                           </div>
-                          {errors[skill.id] && <p className="text-red-500 text-xs mt-1">{errors[skill.id]}</p>}
-                        </div>
-                      ))}
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   {/* Single Primary Save Button at Bottom */}
                   <div className="flex items-center justify-end pt-1">

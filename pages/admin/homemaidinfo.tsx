@@ -989,13 +989,13 @@ function HomeMaidInfo() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ isApproved: true }),
       });
-      if (!response.ok) throw new Error('فشل في اعتماد العاملة');
+      if (!response.ok) throw new Error(isMaleProfile ? 'فشل في اعتماد العامل' : 'فشل في اعتماد العاملة');
       setIsApproved(true);
       setAlertModal({
         isOpen: true,
         type: 'success',
         title: 'نجح',
-        message: 'تم اعتماد العاملة بنجاح'
+        message: isMaleProfile ? 'تم اعتماد العامل بنجاح' : 'تم اعتماد العاملة بنجاح'
       });
       // إعادة جلب البيانات لتحديث الـ logs
       await fetchPersonalInfo();
@@ -1005,7 +1005,7 @@ function HomeMaidInfo() {
         isOpen: true,
         type: 'error',
         title: 'خطأ',
-        message: 'حدث خطأ أثناء اعتماد العاملة'
+        message: isMaleProfile ? 'حدث خطأ أثناء اعتماد العامل' : 'حدث خطأ أثناء اعتماد العاملة'
       });
     }
   };
@@ -1017,13 +1017,13 @@ function HomeMaidInfo() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ isApproved: false }),
       });
-      if (!response.ok) throw new Error('فشل في إلغاء اعتماد العاملة');
+      if (!response.ok) throw new Error(isMaleProfile ? 'فشل في إلغاء اعتماد العامل' : 'فشل في إلغاء اعتماد العاملة');
       setIsApproved(false);
       setAlertModal({
         isOpen: true,
         type: 'success',
         title: 'نجح',
-        message: 'تم إلغاء اعتماد العاملة بنجاح'
+        message: isMaleProfile ? 'تم إلغاء اعتماد العامل بنجاح' : 'تم إلغاء اعتماد العاملة بنجاح'
       });
       // إعادة جلب البيانات لتحديث الـ logs
       await fetchPersonalInfo();
@@ -1033,7 +1033,7 @@ function HomeMaidInfo() {
         isOpen: true,
         type: 'error',
         title: 'خطأ',
-        message: 'حدث خطأ أثناء إلغاء اعتماد العاملة'
+        message: isMaleProfile ? 'حدث خطأ أثناء إلغاء اعتماد العامل' : 'حدث خطأ أثناء إلغاء اعتماد العاملة'
       });
     }
   };
@@ -1090,7 +1090,7 @@ function HomeMaidInfo() {
         isOpen: true,
         type: 'success',
         title: 'نجح',
-        message: 'تم حجز العاملة بنجاح'
+        message: isMaleProfile ? 'تم حجز العامل بنجاح' : 'تم حجز العاملة بنجاح'
       });
       setShowBookingModal(false);
       setSelectedClient('');
@@ -1651,28 +1651,39 @@ function HomeMaidInfo() {
                       </h1>
                       <span className="text-xs font-mono font-semibold text-gray-400">#{id}</span>
                       <span className="text-gray-300">•</span>
-                      {activeOrd ? (
-                        <button
-                          type="button"
-                          onClick={() => router.push(`/admin/track_order/${activeOrd.id}`)}
-                          className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-700 hover:underline cursor-pointer"
-                          title="اضغط لفتح صفحة تتبع الطلب"
-                        >
-                          <span className="w-2 h-2 rounded-full bg-amber-500" />
-                          <span>محجوزة (طلب #{activeOrd.id})</span>
-                        </button>
-                      ) : (
-                        <span
-                          className="inline-flex items-center gap-1.5 text-xs font-bold"
-                          style={{ color: isApproved ? '#047857' : '#DC2626' }}
-                        >
+                      {(() => {
+                        const isMaleProfile = ['male', 'm', 'ذكر', 'رجالي'].includes(
+                          String(formData.gender || '').toLowerCase().trim()
+                        );
+                        return activeOrd ? (
+                          <button
+                            type="button"
+                            onClick={() => router.push(`/admin/track_order/${activeOrd.id}`)}
+                            className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-700 hover:underline cursor-pointer"
+                            title="اضغط لفتح صفحة تتبع الطلب"
+                          >
+                            <span className="w-2 h-2 rounded-full bg-amber-500" />
+                            <span>{isMaleProfile ? 'محجوز' : 'محجوزة'} (طلب #{activeOrd.id})</span>
+                          </button>
+                        ) : (
                           <span
-                            className="w-2 h-2 rounded-full"
-                            style={{ backgroundColor: isApproved ? '#10B981' : '#EF4444' }}
-                          />
-                          <span>{isApproved ? 'متاحة ومعتمدة' : 'بانتظار الاعتماد'}</span>
-                        </span>
-                      )}
+                            className="inline-flex items-center gap-1.5 text-xs font-bold"
+                            style={{ color: isApproved ? '#047857' : '#DC2626' }}
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full"
+                              style={{ backgroundColor: isApproved ? '#10B981' : '#EF4444' }}
+                            />
+                            <span>
+                              {isApproved
+                                ? isMaleProfile
+                                  ? 'متاح ومعتمد'
+                                  : 'متاحة ومعتمدة'
+                                : 'بانتظار الاعتماد'}
+                            </span>
+                          </span>
+                        );
+                      })()}
                       {passportAlert && (
                         <>
                           <span className="text-gray-300">•</span>
@@ -1786,7 +1797,9 @@ function HomeMaidInfo() {
                         <div className="border-4 border-red-600 rounded-xl p-1.5 opacity-85 transform -rotate-6 select-none pointer-events-none shadow-sm inline-block bg-white/95 shrink-0">
                           <div className="border-2 border-red-600 px-7 py-1.5 rounded-lg min-w-[205px]">
                             <p className="text-red-600 font-extrabold text-xl tracking-wider text-center leading-tight">
-                              غير لائقة طبياً
+                              {['male', 'm', 'ذكر', 'رجالي'].includes(String(formData.gender || '').toLowerCase().trim())
+                                ? 'غير لائق طبياً'
+                                : 'غير لائقة طبياً'}
                             </p>
                             <div className="flex items-center justify-center gap-2.5 mt-1 pt-1 border-t border-red-200">
                               <span className="text-red-600 font-bold text-xs tracking-widest font-sans">MEDICALLY UNFIT</span>
@@ -2019,7 +2032,7 @@ function HomeMaidInfo() {
                               className="w-full px-3.5 py-2.5 text-xs font-semibold text-orange-600 hover:bg-orange-50 flex items-center gap-2.5 border-t border-gray-100 transition cursor-pointer"
                             >
                               <FaUndo />
-                              <span>إعادة تنشيط العاملة</span>
+                              <span>{isMaleProfile ? 'إعادة تنشيط العامل' : 'إعادة تنشيط العاملة'}</span>
                             </button>
                           )}
                         </div>
@@ -2033,7 +2046,13 @@ function HomeMaidInfo() {
               <div className="px-6 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-1 overflow-x-auto">
                   {[
-                    { id: 'details' as const, label: 'البيانات والمهارات', count: null },
+                    {
+                      id: 'details' as const,
+                      label: ['male', 'm', 'ذكر', 'رجالي'].includes(String(formData.gender || '').toLowerCase().trim())
+                        ? 'البيانات الأساسية'
+                        : 'البيانات والمهارات',
+                      count: null,
+                    },
                     { id: 'orders' as const, label: 'الطلبات والعقود', count: allOrders.length },
                     { id: 'housing' as const, label: 'السكن والهروب', count: housingCount },
                     { id: 'logs' as const, label: 'السجل والمالية', count: logsAndFinCount },
@@ -2490,55 +2509,57 @@ function HomeMaidInfo() {
                 </div>
               </section>
 
-              {/* Card 4: المهارات والملاحظات */}
-              <section className="bg-white rounded-2xl border border-gray-200 shadow-2xs p-5 space-y-5">
-                <div>
-                  <h2 className="text-sm font-bold text-[#1A4D4F] pb-3 mb-4 border-b border-gray-100">
-                    المهارات
-                  </h2>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                    {[
-                      { label: 'الغسيل', name: 'washingLevel', value: formData.washingLevel },
-                      { label: 'الكوي', name: 'ironingLevel', value: formData.ironingLevel },
-                      { label: 'التنظيف', name: 'cleaningLevel', value: formData.cleaningLevel },
-                      { label: 'الطبخ', name: 'cookingLevel', value: formData.cookingLevel },
-                      { label: 'الخياطة', name: 'sewingLevel', value: formData.sewingLevel },
-                      { label: 'العناية بالأطفال', name: 'childcareLevel', value: formData.childcareLevel },
-                      { label: 'العناية بالرضع', name: 'babySitterLevel', value: formData.babySitterLevel },
-                      { label: 'رعاية كبار السن', name: 'elderlycareLevel', value: formData.elderlycareLevel },
-                    ].map((field) => (
-                      <div key={field.name}>
-                        <label className="block text-xs font-semibold text-gray-500 mb-1.5">{field.label}</label>
-                        {isEditing ? (
-                          <div className="relative w-full">
-                            <select
-                              name={field.name}
-                              value={field.value || ''}
-                              onChange={handleChange}
-                              style={{ backgroundImage: 'none', WebkitAppearance: 'none', MozAppearance: 'none', appearance: 'none' }}
-                              className={`w-full h-10 border ${errors[field.name] ? 'border-red-500' : 'border-gray-300'} rounded-xl pr-3 pl-9 text-xs text-gray-800 text-right focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-[#1A4D4F] bg-white cursor-pointer`}
-                            >
-                              <option value="">اختر المستوى</option>
-                              {skillLevels.map((level) => <option key={level} value={level}>{level}</option>)}
-                            </select>
-                            <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center px-3 text-gray-400">
-                              <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
+              {/* Card 4: المهارات (مخفية للعمالة الرجالية) */}
+              {!['male', 'm', 'ذكر', 'رجالي'].includes(String(formData.gender || '').toLowerCase().trim()) && (
+                <section className="bg-white rounded-2xl border border-gray-200 shadow-2xs p-5 space-y-5">
+                  <div>
+                    <h2 className="text-sm font-bold text-[#1A4D4F] pb-3 mb-4 border-b border-gray-100">
+                      المهارات
+                    </h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                      {[
+                        { label: 'الغسيل', name: 'washingLevel', value: formData.washingLevel },
+                        { label: 'الكوي', name: 'ironingLevel', value: formData.ironingLevel },
+                        { label: 'التنظيف', name: 'cleaningLevel', value: formData.cleaningLevel },
+                        { label: 'الطبخ', name: 'cookingLevel', value: formData.cookingLevel },
+                        { label: 'الخياطة', name: 'sewingLevel', value: formData.sewingLevel },
+                        { label: 'العناية بالأطفال', name: 'childcareLevel', value: formData.childcareLevel },
+                        { label: 'العناية بالرضع', name: 'babySitterLevel', value: formData.babySitterLevel },
+                        { label: 'رعاية كبار السن', name: 'elderlycareLevel', value: formData.elderlycareLevel },
+                      ].map((field) => (
+                        <div key={field.name}>
+                          <label className="block text-xs font-semibold text-gray-500 mb-1.5">{field.label}</label>
+                          {isEditing ? (
+                            <div className="relative w-full">
+                              <select
+                                name={field.name}
+                                value={field.value || ''}
+                                onChange={handleChange}
+                                style={{ backgroundImage: 'none', WebkitAppearance: 'none', MozAppearance: 'none', appearance: 'none' }}
+                                className={`w-full h-10 border ${errors[field.name] ? 'border-red-500' : 'border-gray-300'} rounded-xl pr-3 pl-9 text-xs text-gray-800 text-right focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-[#1A4D4F] bg-white cursor-pointer`}
+                              >
+                                <option value="">اختر المستوى</option>
+                                {skillLevels.map((level) => <option key={level} value={level}>{level}</option>)}
+                              </select>
+                              <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center px-3 text-gray-400">
+                                <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
+                              </div>
                             </div>
-                          </div>
-                        ) : (
-                          <input
-                            type="text"
-                            value={field.value || ''}
-                            readOnly
-                            className="w-full h-10 border border-gray-200 rounded-xl px-3 text-xs text-gray-800 text-right bg-gray-50/80 focus:outline-none"
-                          />
-                        )}
-                        {errors[field.name] && <p className="text-red-500 text-xs mt-1">{errors[field.name]}</p>}
-                      </div>
-                    ))}
+                          ) : (
+                            <input
+                              type="text"
+                              value={field.value || ''}
+                              readOnly
+                              className="w-full h-10 border border-gray-200 rounded-xl px-3 text-xs text-gray-800 text-right bg-gray-50/80 focus:outline-none"
+                            />
+                          )}
+                          {errors[field.name] && <p className="text-red-500 text-xs mt-1">{errors[field.name]}</p>}
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              </section>
+                </section>
+              )}
             </div>
           </div>
         )}
@@ -2813,7 +2834,7 @@ function HomeMaidInfo() {
         {showBookingModal && (
           <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
             <div className="bg-white rounded-lg p-6 w-96 max-w-md mx-4">
-              <h3 className="text-xl font-bold text-teal-800 mb-4 text-right">حجز العاملة</h3>
+              <h3 className="text-xl font-bold text-teal-800 mb-4 text-right">{isMaleProfile ? 'حجز العامل' : 'حجز العاملة'}</h3>
               <div className="mb-4">
                 <label className="block text-gray-700 text-right mb-2">اختر العميل</label>
                 <select
@@ -2848,7 +2869,7 @@ function HomeMaidInfo() {
                 </div>
                 <div>
                   <h3 className="text-xl font-bold text-teal-800">تحويل نوع التعاقد</h3>
-                  <p className="text-sm text-gray-500">تغيير نوع التعاقد للعاملة</p>
+                  <p className="text-sm text-gray-500">{isMaleProfile ? 'تغيير نوع التعاقد للعامل' : 'تغيير نوع التعاقد للعاملة'}</p>
                 </div>
               </div>
 
@@ -2961,7 +2982,7 @@ function HomeMaidInfo() {
                   <div>
                     <h3 className="text-base font-bold text-gray-900">إضافة ملاحظة لاصقة</h3>
                     <p className="text-[11px] text-gray-500">
-                      تظهر في أعلى ملف العاملة بحد أقصى ملاحظتين ({stickyNotes.length}/{MAX_STICKY_NOTES})
+                      تظهر في أعلى ملف {isMaleProfile ? 'العامل' : 'العاملة'} بحد أقصى ملاحظتين ({stickyNotes.length}/{MAX_STICKY_NOTES})
                     </p>
                   </div>
                 </div>

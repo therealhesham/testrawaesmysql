@@ -81,7 +81,12 @@ export function cleanArabicLabel(val?: string | null): string {
   return raw;
 }
 
-function levelToStars(level?: string | null): { filled: number; label: string; isNone: boolean } {
+function isMaleWorkerRecord(worker: any): boolean {
+  const g = String(worker?.gender || worker?.profession?.gender || '').toLowerCase().trim();
+  return ['male', 'm', 'ذكر', 'رجالي'].includes(g);
+}
+
+function levelToStars(level?: string | null, isMale: boolean = false): { filled: number; label: string; isNone: boolean } {
   const raw = String(level || '').trim();
   const l = raw.toLowerCase();
   if (!raw || l === 'غير محدد') {
@@ -97,7 +102,7 @@ function levelToStars(level?: string | null): { filled: number; label: string; i
     l === 'none' ||
     l === 'no'
   ) {
-    return { filled: 0, label: 'لا تجيد', isNone: true };
+    return { filled: 0, label: isMale ? 'لا يجيد' : 'لا تجيد', isNone: true };
   }
 
   const label = cleanArabicLabel(raw);
@@ -116,10 +121,10 @@ function levelToStars(level?: string | null): { filled: number; label: string; i
   return { filled: 3, label, isNone: false };
 }
 
-function renderStarsHtml(level?: string | null): string {
-  const { filled, label, isNone } = levelToStars(level);
+function renderStarsHtml(level?: string | null, isMale: boolean = false): string {
+  const { filled, label, isNone } = levelToStars(level, isMale);
   if (isNone) {
-    return `<span class="skill-none">لا تجيد</span>`;
+    return `<span class="skill-none">${isMale ? 'لا يجيد' : 'لا تجيد'}</span>`;
   }
   if (filled === 0) {
     return `<span class="skill-empty">—</span>`;
@@ -138,6 +143,7 @@ export function buildWorkerCvHtml(worker: any): string {
   const extractPic = (p: any) =>
     p && typeof p === 'object' && 'url' in p ? p.url : typeof p === 'string' ? p : '';
 
+  const isMale = isMaleWorkerRecord(worker);
   const portraitUrl = extractPic(worker?.Picture) || extractPic(worker?.FullPicture) || '';
   const fullUrlRaw = extractPic(worker?.FullPicture) || '';
   const fullUrl = fullUrlRaw && fullUrlRaw !== portraitUrl ? fullUrlRaw : '';
@@ -152,7 +158,7 @@ export function buildWorkerCvHtml(worker: any): string {
   const children = worker?.children != null && worker?.children !== '' ? escapeHtml(worker.children) : '—';
   const height = worker?.height ? `${escapeHtml(worker.height)} سم` : '—';
   const weight = worker?.weight ? `${escapeHtml(worker.weight)} كجم` : '—';
-  const profession = escapeHtml(worker?.profession?.name || 'عاملة منزلية');
+  const profession = escapeHtml(worker?.profession?.name || (isMale ? 'عامل منزلي' : 'عاملة منزلية'));
   const education = escapeHtml(cleanArabicLabel(worker?.Education));
   const exp = escapeHtml(cleanArabicLabel(worker?.Experience));
   const expYears = escapeHtml(cleanArabicLabel(worker?.ExperienceYears));
@@ -543,8 +549,8 @@ export function buildWorkerCvHtml(worker: any): string {
               <span class="en">Education &amp; Languages</span>
             </div>
             <div class="list-row"><span class="k">المستوى التعليمي</span><span class="v">${education}</span></div>
-            <div class="list-row"><span class="k">اللغة العربية</span><span>${renderStarsHtml(worker?.ArabicLanguageLeveL)}</span></div>
-            <div class="list-row"><span class="k">اللغة الإنجليزية</span><span>${renderStarsHtml(worker?.EnglishLanguageLevel)}</span></div>
+            <div class="list-row"><span class="k">اللغة العربية</span><span>${renderStarsHtml(worker?.ArabicLanguageLeveL, isMale)}</span></div>
+            <div class="list-row"><span class="k">اللغة الإنجليزية</span><span>${renderStarsHtml(worker?.EnglishLanguageLevel, isMale)}</span></div>
           </div>
 
           <!-- Work Experience -->
@@ -559,7 +565,10 @@ export function buildWorkerCvHtml(worker: any): string {
             </div>
           </div>
 
-          <!-- Skills -->
+          <!-- Skills (hidden for male workers) -->
+          ${
+            !isMale
+              ? `
           <div class="section">
             <div class="section-head">
               <span>المهارات</span>
@@ -571,12 +580,14 @@ export function buildWorkerCvHtml(worker: any): string {
                   (s, idx) => `
                   <div class="cell" style="${idx >= skills.length - 2 ? 'border-bottom:none;' : ''}">
                     <span class="k">${s.label}</span>
-                    <span>${renderStarsHtml(s.val)}</span>
+                    <span>${renderStarsHtml(s.val, isMale)}</span>
                   </div>`
                 )
                 .join('')}
             </div>
-          </div>
+          </div>`
+              : ''
+          }
 
           ${
             fullUrl
@@ -798,7 +809,7 @@ export async function downloadWorkerCvPdf(worker: any): Promise<void> {
   const children = worker?.children != null && worker?.children !== '' ? String(worker.children) : '—';
   const height = worker?.height ? `${worker.height} سم` : '—';
   const weight = worker?.weight ? `${worker.weight} كجم` : '—';
-  const profession = String(worker?.profession?.name || 'عاملة منزلية');
+  const profession = String(worker?.profession?.name || (isMaleWorkerRecord(worker) ? 'عامل منزلي' : 'عاملة منزلية'));
   const education = cleanArabicLabel(worker?.Education);
   const exp = cleanArabicLabel(worker?.Experience);
   const expYears = cleanArabicLabel(worker?.ExperienceYears);
@@ -978,10 +989,11 @@ export async function downloadWorkerCvPdf(worker: any): Promise<void> {
 
   // Section 2: Education & Languages
   drawSectionHeader('التعليم واللغات', 'Education & Languages');
+  const isMale = isMaleWorkerRecord(worker);
   const eduRows: Array<[string, string]> = [
     ['المستوى التعليمي', education],
-    ['اللغة العربية', levelToStars(worker?.ArabicLanguageLeveL).label],
-    ['اللغة الإنجليزية', levelToStars(worker?.EnglishLanguageLevel).label],
+    ['اللغة العربية', levelToStars(worker?.ArabicLanguageLeveL, isMale).label],
+    ['اللغة الإنجليزية', levelToStars(worker?.EnglishLanguageLevel, isMale).label],
   ];
   const eduRowH = 8.5;
   doc.setDrawColor(...BORDER);
@@ -1008,19 +1020,21 @@ export async function downloadWorkerCvPdf(worker: any): Promise<void> {
     ['سنوات الخبرة', expYears],
   ]);
 
-  // Section 4: Skills
-  drawSectionHeader('المهارات', 'Skills');
-  const skillPairs: Array<[string, string]> = [
-    ['الطبخ', levelToStars(worker?.cookingLevel || worker?.CookingLevel).label],
-    ['التنظيف', levelToStars(worker?.cleaningLevel || worker?.CleaningLevel).label],
-    ['الغسيل', levelToStars(worker?.washingLevel || worker?.WashingLevel).label],
-    ['الكوي', levelToStars(worker?.ironingLevel || worker?.IroningLevel).label],
-    ['رعاية الأطفال', levelToStars(worker?.childcareLevel || worker?.ChildcareLevel).label],
-    ['رعاية الرضع', levelToStars(worker?.BabySitterLevel).label],
-    ['رعاية كبار السن', levelToStars(worker?.elderlycareLevel || worker?.ElderlycareLevel).label],
-    ['الخياطة', levelToStars(worker?.sewingLevel || worker?.SewingLevel).label],
-  ];
-  drawKeyValueGrid(skillPairs);
+  // Section 4: Skills (hidden for male workers)
+  if (!isMale) {
+    drawSectionHeader('المهارات', 'Skills');
+    const skillPairs: Array<[string, string]> = [
+      ['الطبخ', levelToStars(worker?.cookingLevel || worker?.CookingLevel, isMale).label],
+      ['التنظيف', levelToStars(worker?.cleaningLevel || worker?.CleaningLevel, isMale).label],
+      ['الغسيل', levelToStars(worker?.washingLevel || worker?.WashingLevel, isMale).label],
+      ['الكوي', levelToStars(worker?.ironingLevel || worker?.IroningLevel, isMale).label],
+      ['رعاية الأطفال', levelToStars(worker?.childcareLevel || worker?.ChildcareLevel, isMale).label],
+      ['رعاية الرضع', levelToStars(worker?.BabySitterLevel, isMale).label],
+      ['رعاية كبار السن', levelToStars(worker?.elderlycareLevel || worker?.ElderlycareLevel, isMale).label],
+      ['الخياطة', levelToStars(worker?.sewingLevel || worker?.SewingLevel, isMale).label],
+    ];
+    drawKeyValueGrid(skillPairs);
+  }
 
   // Full picture if available and fits nicely above footer
   if (fullImg && my + 58 < H - 18) {

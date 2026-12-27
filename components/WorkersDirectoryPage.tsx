@@ -457,7 +457,7 @@ const WorkerRowCells: React.FC<
                 className="w-2 h-2 rounded-full shrink-0"
                 style={{ backgroundColor: item.isReserved ? '#F97316' : '#10B981' }}
               />
-              <span>{item.isReserved ? (isMaleMode ? 'محجوز' : 'محجوزة') : isMaleMode ? 'متاح' : 'متاحة'}</span>
+              <span>{item.isReserved ? (isMaleMode ? 'محجوز' : 'محجوزة') : isMaleMode ? 'متوفر للحجز' : 'متوفرة للحجز'}</span>
             </span>
             {isReservedTab ? (
               (() => {
@@ -1975,7 +1975,7 @@ export default function WorkersDirectoryPage({
         flashMovedWorker(item.id);
         showToast(
           nextApproved
-            ? `تم اعتماد ${item.Name || 'السجل'} ونقله تلقائياً إلى المتوفرة للحجز`
+            ? `تم اعتماد ${item.Name || 'السجل'} ونقله تلقائياً إلى ${isMaleMode ? 'المتوفر للحجز' : 'المتوفرة للحجز'}`
             : `تم إلغاء اعتماد ${item.Name || 'السجل'}`
         );
         await fetchData(currentPage, undefined, true);
@@ -2089,7 +2089,7 @@ export default function WorkersDirectoryPage({
           phone: r.phone || '—',
           marital: formatMaritalStatus(r.maritalstatus),
           age: calculateAge(r.dateofbirth),
-          reserved: r.isReserved ? 'محجوز' : 'متاح',
+          reserved: r.isReserved ? (isMaleMode ? 'محجوز' : 'محجوزة') : (isMaleMode ? 'متوفر للحجز' : 'متوفرة للحجز'),
           ...(statusTab === 'reserved'
             ? {
                 contractNumber: r.activeOrder?.contractNumber || (r.activeOrder ? `#${r.activeOrder.id}` : '—'),
@@ -2244,7 +2244,7 @@ export default function WorkersDirectoryPage({
               r.Passportnumber || '—',
               formatYmd(r.PassportEnd),
               calculateAge(r.dateofbirth),
-              r.isReserved ? 'محجوز' : 'متاح',
+              r.isReserved ? (isMaleMode ? 'محجوز' : 'محجوزة') : (isMaleMode ? 'متوفر للحجز' : 'متوفرة للحجز'),
               r.isApproved ? 'معتمد' : 'بانتظار الاعتماد',
             ]
         ).reverse()
@@ -2732,7 +2732,7 @@ export default function WorkersDirectoryPage({
                         <div className="text-right">
                           <div>رفع المحدد للمقدمة (#1)</div>
                           <div className="text-[10px] font-normal text-gray-400">
-                            للمتوفرات للحجز فقط
+                            {isMaleMode ? 'للمتوفرين للحجز فقط' : 'للمتوفرات للحجز فقط'}
                           </div>
                         </div>
                       </button>
@@ -3327,7 +3327,7 @@ export default function WorkersDirectoryPage({
                           className="w-2 h-2 rounded-full"
                           style={{ backgroundColor: item.isReserved ? '#F97316' : '#10B981' }}
                         />
-                        {item.isReserved ? (isMaleMode ? 'محجوز' : 'محجوزة') : isMaleMode ? 'متاح' : 'متاحة'}
+                        {item.isReserved ? (isMaleMode ? 'محجوز' : 'محجوزة') : isMaleMode ? 'متوفر للحجز' : 'متوفرة للحجز'}
                       </span>
                       <button
                         type="button"
@@ -3778,7 +3778,7 @@ export default function WorkersDirectoryPage({
                       <div className="flex items-center gap-2 mt-1 text-xs text-teal-100">
                         <span>{quickViewRow.office?.Country || d?.Nationalitycopy || 'غير محدد'}</span>
                         <span>•</span>
-                        <span>{quickViewRow.isReserved ? (isMaleMode ? 'محجوز' : 'محجوزة') : isMaleMode ? 'متاح' : 'متاحة'}</span>
+                        <span>{quickViewRow.isReserved ? (isMaleMode ? 'محجوز' : 'محجوزة') : isMaleMode ? 'متوفر للحجز' : 'متوفرة للحجز'}</span>
                         <span>•</span>
                         <span>{currentApproved ? 'معتمد' : 'بانتظار الاعتماد'}</span>
                       </div>
@@ -3894,7 +3894,7 @@ export default function WorkersDirectoryPage({
                         className="col-span-2 h-10 rounded-xl bg-[#1A4D4F] text-white text-xs font-bold hover:bg-[#153e40] transition flex items-center justify-center gap-2 cursor-pointer"
                       >
                         <Plus className="w-4 h-4" />
-                        <span>إنشاء طلب مباشر لهذه {isMaleMode ? 'العامل' : 'العاملة'}</span>
+                        <span>إنشاء طلب مباشر {isMaleMode ? 'لهذا العامل' : 'لهذه العاملة'}</span>
                       </button>
                     )}
 

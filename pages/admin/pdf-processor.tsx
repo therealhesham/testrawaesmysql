@@ -223,6 +223,93 @@ const maritalStatusOptions = [
   "Divorced - مطلقة"
 ];
 
+const formatMaritalStatusLabel = (status: string, isMale: boolean): string => {
+  if (!isMale) return status;
+  const low = String(status || '').toLowerCase();
+  if (low.includes('single') || low.includes('عازب') || low.includes('أعزب')) return 'Single - أعزب';
+  if (low.includes('married') || low.includes('متزوج')) return 'Married - متزوج';
+  if (low.includes('divorced') || low.includes('مطلق')) return 'Divorced - مطلق';
+  return status;
+};
+
+const NATIONALITY_KEYWORDS: Array<{ canonical: string; aliases: string[] }> = [
+  { canonical: 'pakistan', aliases: ['pakistan', 'pakistani', 'pakitan', 'pakitani', 'pakstan', 'pak', 'باكستان', 'باكستاني', 'باكستانية'] },
+  { canonical: 'philippines', aliases: ['philippines', 'philippine', 'filipino', 'filipina', 'phillipines', 'philipines', 'phl', 'الفلبين', 'فلبين', 'فلبيني', 'فلبينية'] },
+  { canonical: 'india', aliases: ['india', 'indian', 'ind', 'الهند', 'هند', 'هندي', 'هندية'] },
+  { canonical: 'bangladesh', aliases: ['bangladesh', 'bangladeshi', 'bangladish', 'bgd', 'بنجلاديش', 'بنغلاديش', 'بنجلاديشي', 'بنغلاديشي'] },
+  { canonical: 'ethiopia', aliases: ['ethiopia', 'ethiopian', 'ethopia', 'eth', 'إثيوبيا', 'اثيوبيا', 'إثيوبي', 'اثيوبي'] },
+  { canonical: 'kenya', aliases: ['kenya', 'kenyan', 'ken', 'كينيا', 'كيني', 'كينية'] },
+  { canonical: 'uganda', aliases: ['uganda', 'ugandan', 'uga', 'أوغندا', 'اوغندا', 'أوغندي', 'اوغندي'] },
+  { canonical: 'indonesia', aliases: ['indonesia', 'indonesian', 'idn', 'إندونيسيا', 'اندونيسيا', 'إندونيسي', 'اندونيسي'] },
+  { canonical: 'sri lanka', aliases: ['sri lanka', 'srilanka', 'sri lankan', 'srilankan', 'lka', 'سريلانكا', 'سيريلانكا', 'سيرلانكا', 'سريلانكي'] },
+  { canonical: 'burundi', aliases: ['burundi', 'burundian', 'bdi', 'بوروندي', 'بروندي'] },
+  { canonical: 'nepal', aliases: ['nepal', 'nepali', 'nepalese', 'npl', 'نيبال', 'نيبالي'] },
+  { canonical: 'egypt', aliases: ['egypt', 'egyptian', 'egy', 'مصر', 'مصري', 'مصرية'] },
+  { canonical: 'sudan', aliases: ['sudan', 'sudanese', 'sdn', 'السودان', 'سودان', 'سوداني'] },
+  { canonical: 'yemen', aliases: ['yemen', 'yemeni', 'yem', 'اليمن', 'يمن', 'يمني'] },
+  { canonical: 'morocco', aliases: ['morocco', 'moroccan', 'mar', 'المغرب', 'مغرب', 'مغربي'] },
+  { canonical: 'nigeria', aliases: ['nigeria', 'nigerian', 'nga', 'نيجيريا', 'نيجيري'] },
+  { canonical: 'ghana', aliases: ['ghana', 'ghanaian', 'gha', 'غانا', 'غاني'] },
+  { canonical: 'tanzania', aliases: ['tanzania', 'tanzanian', 'tza', 'تنزانيا', 'تنزاني'] },
+  { canonical: 'vietnam', aliases: ['vietnam', 'vietnamese', 'vnm', 'فيتنام', 'فيتنامي'] },
+  { canonical: 'madagascar', aliases: ['madagascar', 'malagasy', 'mdg', 'مدغشقر'] },
+  { canonical: 'sierra leone', aliases: ['sierra leone', 'sierraleone', 'sle', 'سيراليون'] },
+  { canonical: 'rwanda', aliases: ['rwanda', 'rwandan', 'rwa', 'رواندا', 'رواندي'] },
+];
+
+const matchNationalitySmart = (
+  raw: any,
+  list: Array<{ id: number; Country: string | null }>,
+  phoneFallback?: string | null
+): { id: number; Country: string | null } | null => {
+  if (!list || list.length === 0) return null;
+
+  const tryMatchText = (text: string) => {
+    const low = text.toLowerCase().trim();
+    if (!low || low === 'null' || low === 'undefined') return null;
+
+    // 1) Exact match
+    const exact = list.find((n) => n.Country?.toLowerCase().trim() === low);
+    if (exact) return exact;
+
+    // 2) Substring match against Country string (e.g. "Pakistan" inside "Pakistan - باكستان")
+    const sub = list.find((n) => {
+      const c = n.Country?.toLowerCase().trim() || '';
+      return c && (c.includes(low) || low.includes(c));
+    });
+    if (sub) return sub;
+
+    // 3) Alias / demonyn / typo match (e.g. "PAKITAN", "PAKISTANI", "FILIPINO")
+    const kwGroup = NATIONALITY_KEYWORDS.find((g) =>
+      g.aliases.some((a) => low === a || low.includes(a))
+    );
+    if (kwGroup) {
+      const byAlias = list.find((n) => {
+        const c = n.Country?.toLowerCase().trim() || '';
+        return c.includes(kwGroup.canonical) || kwGroup.aliases.some((a) => c.includes(a));
+      });
+      if (byAlias) return byAlias;
+    }
+    return null;
+  };
+
+  if (raw) {
+    const direct = tryMatchText(String(raw));
+    if (direct) return direct;
+  }
+
+  // 4) Fallback: infer from phone country dial code (e.g. +92 -> Pakistan)
+  if (phoneFallback) {
+    const dialEntry = findDialEntryByPhone(phoneFallback);
+    if (dialEntry && dialEntry.country !== 'Saudi Arabia') {
+      const byPhone = tryMatchText(dialEntry.country);
+      if (byPhone) return byPhone;
+    }
+  }
+
+  return null;
+};
+
 const religionOptions = [
   "Islam - الإسلام",
   "Non-Muslim - غير مسلم"
@@ -620,7 +707,10 @@ export default function PDFProcessor() {
   const [officeNationalities, setOfficeNationalities] = useState<string[]>([]);
   const [selectedOfficeNationality, setSelectedOfficeNationality] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
- const [professions, setProfessions] = useState<{ id: number; name: string }[]>([]);
+  const manualProfileInputRef = useRef<HTMLInputElement>(null);
+  const manualFullInputRef = useRef<HTMLInputElement>(null);
+  const [isUploadingManualPhoto, setIsUploadingManualPhoto] = useState<'profile' | 'full' | null>(null);
+ const [professions, setProfessions] = useState<{ id: number; name: string; gender?: string | null }[]>([]);
 
   // الجنسيات المتوفرة فعلياً من جدول المكاتب الخارجية فقط
   const activeOfficeCountries = useMemo(() => {
@@ -639,11 +729,47 @@ export default function PDFProcessor() {
       .map((n) => ({ country: n.Country as string, officeCount: 0 }));
   }, [offices, nationalities]);
 
+  // قائمة بادئات الجوال مقتصرة على السعودية + البلدان المتوفرة فعلياً في النظام فقط
+  const activePhonePrefixes = useMemo(() => {
+    if (activeOfficeCountries.length === 0) return PHONE_COUNTRY_PREFIXES;
+    const countryNames = activeOfficeCountries.map((c) => c.country.toLowerCase());
+    const filtered = PHONE_COUNTRY_PREFIXES.filter((p) => {
+      if (p.dial === '+966' || p.dial === phoneDialCode) return true;
+      return countryNames.some((cn) => p.aliases.some((a) => cn.includes(a)));
+    });
+    // وضع السعودية أولاً ثم باقي الدول المتوفرة
+    return filtered.sort((a, b) => (a.dial === '+966' ? -1 : b.dial === '+966' ? 1 : 0));
+  }, [activeOfficeCountries, phoneDialCode]);
+
   // عرض البيانات مع وجود كل الحقول المطلوبة (فارغة إن لم يرسلها Gemini) لملئها يدوياً بدون تكرار
   const displayJsonResponse = useMemo(
     () => buildEffectiveJsonResponse(processingResult?.geminiData?.jsonResponse),
     [processingResult?.geminiData?.jsonResponse]
   );
+
+  // تحديد ما إذا كان الملف لعامل رجالي (من الحقل المستخرج أو من بارامتر الرابط ?gender=male)
+  const isMaleMode = useMemo(() => {
+    const rawG =
+      displayJsonResponse?.gender ||
+      displayJsonResponse?.Gender ||
+      displayJsonResponse?.sex ||
+      displayJsonResponse?.Sex ||
+      '';
+    const low = String(rawG).toLowerCase().trim();
+    if (['male', 'm', 'ذكر', 'رجالي'].includes(low)) return true;
+    if (['female', 'f', 'أنثى', 'انثى', 'نسائي'].includes(low)) return false;
+    return String(router.query.gender || '').toLowerCase().trim() === 'male';
+  }, [displayJsonResponse, router.query.gender]);
+
+  const filteredProfessionsByGender = useMemo(() => {
+    const target = isMaleMode ? 'male' : 'female';
+    const matching = professions.filter((p) => {
+      const g = String(p.gender || '').toLowerCase().trim();
+      if (!g) return true;
+      return g === target;
+    });
+    return matching.length > 0 ? matching : professions;
+  }, [professions, isMaleMode]);
 
   // فحص مبكر وفوري لتكرار رقم الجواز بمجرد استخراجه من الذكاء الاصطناعي أو تعديله
   const extractedPassportForCheck = useMemo(() => {
@@ -853,30 +979,133 @@ export default function PDFProcessor() {
         body: imageFormData,
       });
 
-      if (!imageResponse.ok) {
-        const errorData = await imageResponse.json();
-        throw new Error(errorData.detail || 'فشل في استخراج الصور من الملف');
+      let extractedImages: string[] = [];
+      if (imageResponse.ok) {
+        const imageResult = await imageResponse.json();
+        extractedImages = (imageResult.image_urls || []).map(normalizeImageUrl);
       }
 
-      const imageResult = await imageResponse.json();
-      const extractedImages = (imageResult.image_urls || []).map(normalizeImageUrl);
-
-      if (extractedImages.length === 0) {
-        throw new Error('لم يتم العثور على صور داخل الملف');
-      }
-
+      // حتى لو لم تُستخرج صور (مثلاً ملف PDF ممسوح ضوئياً)، ننتقل لمرحلة اختيار الصور لرفع/لصق الصورة يدوياً
       setProcessingResult((prev) => ({
         extractedImages,
         geminiData: prev?.geminiData || { jsonResponse: {} },
         errors: prev?.errors || [],
       }));
       setCurrentStep('select-images');
+      if (extractedImages.length === 0) {
+        showToast('لم يتم العثور على صور منفصلة داخل الملف — يمكنك رفع الصورة أو لصقها بـ Ctrl+V', 'info');
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'حدث خطأ أثناء معالجة الملف');
+      // في حال فشل خدمة استخراج الصور لا نوقف التدفق — نفتح مرحلة الصور للرفع اليدوي
+      setProcessingResult((prev) => ({
+        extractedImages: prev?.extractedImages || [],
+        geminiData: prev?.geminiData || { jsonResponse: {} },
+        errors: prev?.errors || [],
+      }));
+      setCurrentStep('select-images');
+      showToast('تعذّر استخراج الصور تلقائياً — يمكنك رفع الصورة من جهازك أو لصقها بـ Ctrl+V', 'info');
     } finally {
       setIsProcessing(false);
     }
   };
+
+  // رفع صورة يدوياً (من الجهاز أو عبر Ctrl+V) إلى DigitalOcean Spaces مباشرة
+  const handleManualImageUpload = async (imgFile: File, target: 'profile' | 'full') => {
+    if (!imgFile || !imgFile.type.startsWith('image/')) {
+      showToast('يرجى اختيار ملف صورة صالح (JPG, PNG, WEBP)', 'error');
+      return;
+    }
+
+    setIsUploadingManualPhoto(target);
+    setError('');
+    try {
+      const presignedResponse = await fetchWithTimeout(
+        `/api/upload-image-presigned-url/manual-${target}-${Date.now()}`
+      );
+      if (!presignedResponse.ok) {
+        throw new Error('فشل الحصول على رابط الرفع');
+      }
+      const { url, filePath } = await presignedResponse.json();
+
+      const uploadResponse = await fetchWithTimeout(url, {
+        method: 'PUT',
+        body: imgFile,
+        headers: {
+          'Content-Type': imgFile.type || 'image/jpeg',
+          'x-amz-acl': 'public-read',
+        },
+      });
+      if (!uploadResponse.ok) {
+        throw new Error('فشل رفع الصورة إلى الخادم');
+      }
+
+      const finalUrl = normalizeImageUrl(filePath as string);
+
+      setProcessingResult((prev) => {
+        const existing = prev?.extractedImages || [];
+        const updated = existing.includes(finalUrl) ? existing : [finalUrl, ...existing];
+        return {
+          extractedImages: updated,
+          geminiData: prev?.geminiData || { jsonResponse: {} },
+          errors: prev?.errors || [],
+        };
+      });
+
+      if (target === 'profile') {
+        setSelectedProfileImage(finalUrl);
+        setUploadedImageUrls((prev) => {
+          const next = [...prev];
+          next[0] = finalUrl;
+          return next;
+        });
+        setSelectedImages((prev) => {
+          const rest = prev.filter((_, idx) => idx !== 0);
+          return [finalUrl, ...rest];
+        });
+        showToast('تم رفع الصورة الشخصية بنجاح', 'success');
+      } else {
+        setSelectedFullImage(finalUrl);
+        setUploadedImageUrls((prev) => {
+          const next = [...prev];
+          if (!next[0] && selectedProfileImage) next[0] = selectedProfileImage;
+          next[1] = finalUrl;
+          return next;
+        });
+        setSelectedImages((prev) => {
+          const first = prev[0] || selectedProfileImage;
+          return first ? [first, finalUrl] : [finalUrl];
+        });
+        showToast('تم رفع الصورة بالطول بنجاح', 'success');
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'حدث خطأ أثناء رفع الصورة';
+      setError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setIsUploadingManualPhoto(null);
+    }
+  };
+
+  // دعم لصق لقطة شاشة مباشرة بـ Ctrl+V لتعيينها كصورة شخصية فوراً (مثالي للسيفيات الممسوحة ضوئياً)
+  useEffect(() => {
+    if (currentStep !== 'select-images' && currentStep !== 'save') return;
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.startsWith('image/')) {
+          const pastedFile = items[i].getAsFile();
+          if (pastedFile) {
+            e.preventDefault();
+            handleManualImageUpload(pastedFile, 'profile');
+            break;
+          }
+        }
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [currentStep, selectedProfileImage]);
 
   const handleImageSelection = async () => {
     if (!selectedProfileImage) {
@@ -898,6 +1127,10 @@ export default function PDFProcessor() {
       const uploadResults = await Promise.all(
         imagesToUpload.map(async (imageUrl, i) => {
           try {
+            // إذا كانت الصورة مرفوعة مسبقاً على DigitalOcean Spaces (مثلاً عبر الرفع اليدوي أو Ctrl+V) لا نعيد رفعها
+            if (imageUrl.includes('digitaloceanspaces.com') || uploadedImageUrls.includes(imageUrl)) {
+              return imageUrl;
+            }
             const imageResponse = await fetchWithTimeout(imageUrl);
             if (!imageResponse.ok) return null;
             const imageBlob = await imageResponse.blob();
@@ -1317,71 +1550,98 @@ export default function PDFProcessor() {
         cleanedJsonResponse.gender = routeGender;
       }
 
+      // تطبيع عدد الأطفال: إذا لم يُذكر في السيرة الذاتية نضع 0 افتراضياً لعدم تعطيل الحفظ
+      const rawChildren =
+        cleanedJsonResponse.children_count ??
+        cleanedJsonResponse.children ??
+        cleanedJsonResponse.Children;
+      if (
+        rawChildren === undefined ||
+        rawChildren === null ||
+        String(rawChildren).trim() === '' ||
+        String(rawChildren).trim().toLowerCase() === 'null' ||
+        String(rawChildren).trim().toLowerCase() === 'undefined'
+      ) {
+        cleanedJsonResponse.children_count = '0';
+      }
+
       const geminiData = { jsonResponse: cleanedJsonResponse };
 
-      // أولاً: التحقق من الجنسية والتعرف عليها
-      const nationalityNames = nationalities.map(n => n.Country?.toLowerCase().trim()).filter(Boolean);
+      // أولاً: التحقق من الجنسية والتعرف عليها بمطابقة ذكية (تتجاوز الأخطاء الإملائية مثل PAKITAN وتستنتج من بادئة الجوال +92)
       const extractedNationality = geminiData.jsonResponse.nationality || geminiData.jsonResponse.Nationality;
-      
-      if (extractedNationality) {
-        const normalizedExtracted = String(extractedNationality).toLowerCase().trim();
-        const matchedNationality = nationalities.find(n => 
-          n.Country?.toLowerCase().trim() === normalizedExtracted
-        );
-        
-        if (matchedNationality && matchedNationality.Country) {
-          // تم التعرف على الجنسية - تصفية المكاتب بناءً عليها
-          const nationalityCountry = matchedNationality.Country;
-          setSelectedNationality(nationalityCountry);
-          setInvalidNationality(null);
-          
-          // تصفية المكاتب للجنسية المختارة
-          const filtered = offices.filter(office => 
+      const extractedPhoneForNat =
+        geminiData.jsonResponse.mobile ||
+        geminiData.jsonResponse.phone ||
+        geminiData.jsonResponse.Mobile ||
+        geminiData.jsonResponse.Phone;
+      const matchedNationality = matchNationalitySmart(
+        extractedNationality,
+        nationalities,
+        extractedPhoneForNat
+      );
+
+      if (matchedNationality && matchedNationality.Country) {
+        // تم التعرف على الجنسية - تثبيت القيمة الرسمية وتصفية المكاتب بناءً عليها
+        const nationalityCountry = matchedNationality.Country;
+        geminiData.jsonResponse.nationality = nationalityCountry;
+        delete geminiData.jsonResponse.Nationality;
+        setSelectedNationality(nationalityCountry);
+        setInvalidNationality(null);
+
+        // تصفية المكاتب للجنسية المختارة
+        const filtered = offices.filter(
+          (office) =>
             office.Country?.toLowerCase().trim() === nationalityCountry.toLowerCase().trim()
-          );
-          setFilteredOffices(filtered);
-          
-          // التحقق من أن المكتب المستخرج ينتمي للجنسية المختارة (بمطابقة ذكية تتجاوز النقاط والفواصل والأسماء المختصرة)
-          const extractedOfficeName = geminiData.jsonResponse.company_name || geminiData.jsonResponse.CompanyName || geminiData.jsonResponse.office_name || geminiData.jsonResponse.OfficeName;
-          
-          if (extractedOfficeName) {
-            const matchedOffice = matchOfficeSmart(extractedOfficeName, filtered);
-            
-            if (matchedOffice && matchedOffice.office) {
-              // تثبيت الاسم الرسمي المطابق من قاعدة البيانات تلقائياً
-              geminiData.jsonResponse.company_name = matchedOffice.office;
-              geminiData.jsonResponse.office_name = matchedOffice.office;
-              delete geminiData.jsonResponse.CompanyName;
-              delete geminiData.jsonResponse.OfficeName;
-              setInvalidOffice(null);
-            } else {
-              // المكتب غير موجود في قائمة مكاتب هذه الجنسية
-              const officeField = geminiData.jsonResponse.company_name || geminiData.jsonResponse.CompanyName ? 'company_name' : 'office_name';
-              setInvalidOffice({ field: officeField, value: String(extractedOfficeName) });
-              setSelectedOfficeNationality(nationalityCountry);
-            }
-          } else {
+        );
+        setFilteredOffices(filtered);
+
+        // التحقق من أن المكتب المستخرج ينتمي للجنسية المختارة (بمطابقة ذكية تتجاوز النقاط والفواصل والأسماء المختصرة)
+        const extractedOfficeName =
+          geminiData.jsonResponse.company_name ||
+          geminiData.jsonResponse.CompanyName ||
+          geminiData.jsonResponse.office_name ||
+          geminiData.jsonResponse.OfficeName;
+
+        if (extractedOfficeName) {
+          const matchedOffice = matchOfficeSmart(extractedOfficeName, filtered);
+
+          if (matchedOffice && matchedOffice.office) {
+            // تثبيت الاسم الرسمي المطابق من قاعدة البيانات تلقائياً
+            geminiData.jsonResponse.company_name = matchedOffice.office;
+            geminiData.jsonResponse.office_name = matchedOffice.office;
+            delete geminiData.jsonResponse.CompanyName;
+            delete geminiData.jsonResponse.OfficeName;
             setInvalidOffice(null);
+          } else {
+            // المكتب غير موجود في قائمة مكاتب هذه الجنسية
+            const officeField =
+              geminiData.jsonResponse.company_name || geminiData.jsonResponse.CompanyName
+                ? 'company_name'
+                : 'office_name';
+            setInvalidOffice({ field: officeField, value: String(extractedOfficeName) });
+            setSelectedOfficeNationality(nationalityCountry);
           }
-        } else if (nationalities.length > 0) {
-          // الجنسية غير موجودة في القائمة
-          setInvalidNationality({ field: 'nationality', value: String(extractedNationality) });
-          setSelectedNationality(null);
-          setFilteredOffices(offices); // عرض جميع المكاتب
-          setInvalidOffice(null);
         } else {
-          setInvalidNationality(null);
-          setSelectedNationality(null);
-          setFilteredOffices(offices);
+          setInvalidOffice(null);
         }
+      } else if (extractedNationality && nationalities.length > 0) {
+        // الجنسية غير موجودة في القائمة
+        setInvalidNationality({ field: 'nationality', value: String(extractedNationality) });
+        setSelectedNationality(null);
+        setFilteredOffices(offices);
+        setInvalidOffice(null);
       } else {
         // لم يتم استخراج جنسية
         setSelectedNationality(null);
         setFilteredOffices(offices);
         setInvalidNationality({ field: 'nationality', value: 'غير متوفرة' });
-        
+
         // التحقق من المكتب بدون تصفية بمطابقة ذكية
-        const extractedOfficeName = geminiData.jsonResponse.company_name || geminiData.jsonResponse.CompanyName || geminiData.jsonResponse.office_name || geminiData.jsonResponse.OfficeName;
+        const extractedOfficeName =
+          geminiData.jsonResponse.company_name ||
+          geminiData.jsonResponse.CompanyName ||
+          geminiData.jsonResponse.office_name ||
+          geminiData.jsonResponse.OfficeName;
         if (extractedOfficeName) {
           const matchedOffice = matchOfficeSmart(extractedOfficeName, offices);
           if (matchedOffice && matchedOffice.office) {
@@ -1391,7 +1651,10 @@ export default function PDFProcessor() {
             delete geminiData.jsonResponse.OfficeName;
             setInvalidOffice(null);
           } else if (offices.length > 0) {
-            const officeField = geminiData.jsonResponse.company_name || geminiData.jsonResponse.CompanyName ? 'company_name' : 'office_name';
+            const officeField =
+              geminiData.jsonResponse.company_name || geminiData.jsonResponse.CompanyName
+                ? 'company_name'
+                : 'office_name';
             setInvalidOffice({ field: officeField, value: String(extractedOfficeName) });
           } else {
             setInvalidOffice(null);
@@ -2002,10 +2265,7 @@ const handleSave = async () => {
     
     let validNationality: string | null = null;
     if (extractedNationality && nationalities.length > 0) {
-      const normalizedExtracted = String(extractedNationality).toLowerCase().trim();
-      const matchedNationality = nationalities.find(n => 
-        n.Country?.toLowerCase().trim() === normalizedExtracted
-      );
+      const matchedNationality = matchNationalitySmart(extractedNationality, nationalities);
       
       if (matchedNationality && matchedNationality.Country) {
         validNationality = matchedNationality.Country;
@@ -2219,12 +2479,16 @@ const handleSave = async () => {
     const salary = findFieldValue(['Salary', 'salary'], jsonResponse);
     if (checkRequiredField(salary, 'Salary', 'الراتب')) missingFields.push('الراتب');
 
-    // التحقق من الطول والوزن
-    const weight = findFieldValue(['Weight', 'weight'], jsonResponse);
-    if (checkRequiredField(weight, 'weight', 'الوزن')) missingFields.push('الوزن');
+    const isMaleRecord = ['male', 'm', 'ذكر', 'رجالي'].includes(normalizedExtractedGender);
 
-    const height = findFieldValue(['Height', 'height'], jsonResponse);
-    if (checkRequiredField(height, 'height', 'الطول')) missingFields.push('الطول');
+    // التحقق من الطول والوزن (إجباري للنسائي فقط، اختياري للرجالي)
+    if (!isMaleRecord) {
+      const weight = findFieldValue(['Weight', 'weight'], jsonResponse);
+      if (checkRequiredField(weight, 'weight', 'الوزن')) missingFields.push('الوزن');
+
+      const height = findFieldValue(['Height', 'height'], jsonResponse);
+      if (checkRequiredField(height, 'height', 'الطول')) missingFields.push('الطول');
+    }
 
     // التحقق من عدد الأطفال
     const children = findFieldValue(['children', 'Children', 'children_count', 'ChildrenCount', 'childrenCount', 'childrencount'], jsonResponse);
@@ -2237,30 +2501,32 @@ const handleSave = async () => {
     const arabicLevel = findFieldValue(['ArabicLanguageLeveL', 'ArabicLanguageLevel', 'Arabic', 'arabic', 'arabicLevel', 'arabic_level'], jsonResponse);
     if (checkRequiredField(arabicLevel, 'ArabicLanguageLeveL', 'مستوى اللغة العربية')) missingFields.push('مستوى اللغة العربية');
 
-    // التحقق من المهارات
-    const washingLevel = findFieldValue(['washingLevel', 'WashingLevel', 'WASHING', 'washing', 'Washing'], jsonResponse);
-    if (checkRequiredField(washingLevel, 'washingLevel', 'مستوى الغسيل')) missingFields.push('مستوى الغسيل');
+    // التحقق من المهارات المنزلية (إجباري للنسائي فقط، غير مطلوبة للعمالة الرجالية)
+    if (!isMaleRecord) {
+      const washingLevel = findFieldValue(['washingLevel', 'WashingLevel', 'WASHING', 'washing', 'Washing'], jsonResponse);
+      if (checkRequiredField(washingLevel, 'washingLevel', 'مستوى الغسيل')) missingFields.push('مستوى الغسيل');
 
-    const cookingLevel = findFieldValue(['cookingLevel', 'CookingLevel', 'COOKING', 'cooking', 'Cooking'], jsonResponse);
-    if (checkRequiredField(cookingLevel, 'cookingLevel', 'مستوى الطبخ')) missingFields.push('مستوى الطبخ');
+      const cookingLevel = findFieldValue(['cookingLevel', 'CookingLevel', 'COOKING', 'cooking', 'Cooking'], jsonResponse);
+      if (checkRequiredField(cookingLevel, 'cookingLevel', 'مستوى الطبخ')) missingFields.push('مستوى الطبخ');
 
-    const childcareLevel = findFieldValue(['childcareLevel', 'ChildcareLevel', 'babysitting', 'BABYSITTING', 'babysetting', 'BabySitter', 'childcare'], jsonResponse);
-    if (checkRequiredField(childcareLevel, 'childcareLevel', 'مستوى رعاية الأطفال')) missingFields.push('مستوى رعاية الأطفال');
+      const childcareLevel = findFieldValue(['childcareLevel', 'ChildcareLevel', 'babysitting', 'BABYSITTING', 'babysetting', 'BabySitter', 'childcare'], jsonResponse);
+      if (checkRequiredField(childcareLevel, 'childcareLevel', 'مستوى رعاية الأطفال')) missingFields.push('مستوى رعاية الأطفال');
 
-    const cleaningLevel = findFieldValue(['cleaningLevel', 'CleaningLevel', 'CLEANING', 'cleaning', 'Cleaning'], jsonResponse);
-    if (checkRequiredField(cleaningLevel, 'cleaningLevel', 'مستوى التنظيف')) missingFields.push('مستوى التنظيف');
+      const cleaningLevel = findFieldValue(['cleaningLevel', 'CleaningLevel', 'CLEANING', 'cleaning', 'Cleaning'], jsonResponse);
+      if (checkRequiredField(cleaningLevel, 'cleaningLevel', 'مستوى التنظيف')) missingFields.push('مستوى التنظيف');
 
-    const ironingLevel = findFieldValue(['ironingLevel', 'IroningLevel', 'IRONING', 'ironing', 'Ironing'], jsonResponse);
-    if (checkRequiredField(ironingLevel, 'ironingLevel', 'مستوى الكي')) missingFields.push('مستوى الكي');
+      const ironingLevel = findFieldValue(['ironingLevel', 'IroningLevel', 'IRONING', 'ironing', 'Ironing'], jsonResponse);
+      if (checkRequiredField(ironingLevel, 'ironingLevel', 'مستوى الكي')) missingFields.push('مستوى الكي');
 
-    const sewingLevel = findFieldValue(['sewingLevel', 'SewingLevel', 'SEWING', 'sewing', 'Sewing'], jsonResponse);
-    if (checkRequiredField(sewingLevel, 'sewingLevel', 'مستوى الخياطة')) missingFields.push('مستوى الخياطة');
+      const sewingLevel = findFieldValue(['sewingLevel', 'SewingLevel', 'SEWING', 'sewing', 'Sewing'], jsonResponse);
+      if (checkRequiredField(sewingLevel, 'sewingLevel', 'مستوى الخياطة')) missingFields.push('مستوى الخياطة');
 
-    const elderlycareLevel = findFieldValue(['elderlycareLevel', 'ElderlycareLevel', 'ELDERLYCARE', 'elderlycare', 'ElderlyCare', 'elderly_care'], jsonResponse);
-    if (checkRequiredField(elderlycareLevel, 'elderlycareLevel', 'مستوى رعاية كبار السن')) missingFields.push('مستوى رعاية كبار السن');
+      const elderlycareLevel = findFieldValue(['elderlycareLevel', 'ElderlycareLevel', 'ELDERLYCARE', 'elderlycare', 'ElderlyCare', 'elderly_care'], jsonResponse);
+      if (checkRequiredField(elderlycareLevel, 'elderlycareLevel', 'مستوى رعاية كبار السن')) missingFields.push('مستوى رعاية كبار السن');
 
-    const babySitterLevel = findFieldValue(['BabySitterLevel', 'babySitterLevel', 'babysitterLevel', 'BABYSITTERLEVEL', 'baby_sitter_level', 'Baby_Sitter_Level'], jsonResponse);
-    if (checkRequiredField(babySitterLevel, 'BabySitterLevel', 'مستوى رعاية الرضع')) missingFields.push('مستوى رعاية الرضع');
+      const babySitterLevel = findFieldValue(['BabySitterLevel', 'babySitterLevel', 'babysitterLevel', 'BABYSITTERLEVEL', 'baby_sitter_level', 'Baby_Sitter_Level'], jsonResponse);
+      if (checkRequiredField(babySitterLevel, 'BabySitterLevel', 'مستوى رعاية الرضع')) missingFields.push('مستوى رعاية الرضع');
+    }
 
     // التحقق من الصور
     if (selectedImages.length === 0 && uploadedImageUrls.length === 0) {
@@ -2576,7 +2842,7 @@ const handleSave = async () => {
       try {
         sessionStorage.removeItem(AI_DRAFT_STORAGE_KEY);
       } catch {}
-      const successMessage = 'تم حفظ ملف العاملة في النظام بنجاح!';
+      const successMessage = isMaleRecord ? 'تم حفظ ملف العامل في النظام بنجاح!' : 'تم حفظ ملف العاملة في النظام بنجاح!';
       setSavedHomemaidId(savedJson?.homemaidId ? Number(savedJson.homemaidId) : null);
       setSaveMessage(successMessage);
       setDuplicatePassportWorker(null);
@@ -2692,7 +2958,7 @@ const handleSave = async () => {
   return (
     <Layout>
       <Head>
-        <title>إضافة عاملة بالذكاء الاصطناعي | روائس للاستقدام</title>
+        <title>{isMaleMode ? 'إضافة عامل بالذكاء الاصطناعي' : 'إضافة عاملة بالذكاء الاصطناعي'} | روائس للاستقدام</title>
         <meta name="description" content="استخراج بيانات وصور السيرة الذاتية بالذكاء الاصطناعي وإضافتها مباشرة للنظام" />
       </Head>
 
@@ -2715,7 +2981,7 @@ const handleSave = async () => {
                 </div>
                 <div className="min-w-0">
                   <h1 className="text-base sm:text-lg font-bold text-gray-900 truncate">
-                    إضافة عاملة بالذكاء الاصطناعي
+                    {isMaleMode ? 'إضافة عامل بالذكاء الاصطناعي' : 'إضافة عاملة بالذكاء الاصطناعي'}
                   </h1>
                   <p className="text-[11px] text-gray-500 mt-0.5 truncate">
                     {currentStep === 'save'
@@ -2760,7 +3026,7 @@ const handleSave = async () => {
                 {currentStep === 'upload' && (
                   <button
                     type="button"
-                    onClick={() => router.push('/admin/newhomemaids')}
+                    onClick={() => router.push(`/admin/newhomemaids?gender=${isMaleMode ? 'male' : 'female'}`)}
                     className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-gray-300 bg-white text-xs font-bold text-gray-700 hover:bg-gray-50 hover:text-[#1A4D4F] transition-colors cursor-pointer"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
@@ -2829,7 +3095,7 @@ const handleSave = async () => {
                     تنبيه: رقم الجواز ({duplicatePassportWorker.passport}) مسجّل مسبقاً في النظام!
                   </p>
                   <p className="text-xs text-red-700 mt-0.5">
-                    العاملة المسجّلة: <strong>{duplicatePassportWorker.name}</strong> (#{duplicatePassportWorker.id})
+                    {isMaleMode ? 'العامل المسجّل:' : 'العاملة المسجّلة:'} <strong>{duplicatePassportWorker.name}</strong> (#{duplicatePassportWorker.id})
                     {duplicatePassportWorker.officeName ? ` — المكتب: ${duplicatePassportWorker.officeName}` : ''}
                   </p>
                 </div>
@@ -2840,7 +3106,7 @@ const handleSave = async () => {
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-red-600 text-white text-xs font-bold hover:bg-red-700 transition-colors shrink-0"
               >
-                <span>فتح ملف العاملة</span>
+                <span>{isMaleMode ? 'فتح ملف العامل' : 'فتح ملف العاملة'}</span>
               </a>
             </div>
           )}
@@ -2916,7 +3182,9 @@ const handleSave = async () => {
                         {isDragging ? 'أفلت الملف هنا للرفع الفوري' : 'اسحب ملف السيرة الذاتية هنا أو اضغط للاختيار'}
                       </p>
                       <p className="text-xs text-gray-500 mt-1.5 max-w-md">
-                        سيقوم الذكاء الاصطناعي باستخراج الصور الشخصية والطولية وقراءة كامل بيانات العاملة والمهارات والجواز تلقائياً
+                        {isMaleMode
+                          ? 'سيقوم الذكاء الاصطناعي باستخراج الصور وقراءة كامل بيانات العامل والجواز والخبرة تلقائياً'
+                          : 'سيقوم الذكاء الاصطناعي باستخراج الصور الشخصية والطولية وقراءة كامل بيانات العاملة والمهارات والجواز تلقائياً'}
                       </p>
                       <button
                         type="button"
@@ -3061,7 +3329,7 @@ const handleSave = async () => {
                 <div>
                   <div className="flex flex-wrap items-center gap-2.5">
                     <h2 className="text-base font-bold text-gray-900">
-                      اختيار صور العاملة ({processingResult.extractedImages.length} صورة مستخرجة)
+                      {isMaleMode ? 'اختيار صور العامل' : 'اختيار صور العاملة'} ({processingResult.extractedImages.length} صورة مستخرجة)
                     </h2>
                     {bgGeminiStatus === 'running' && (
                       <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-[#1A4D4F] text-[11px] font-bold">
@@ -3117,12 +3385,46 @@ const handleSave = async () => {
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 {/* Profile Image Selection */}
                 <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-5">
-                  <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
-                    <h3 className="text-sm font-bold text-gray-900">الصورة الشخصية</h3>
-                    <span className="px-2 py-0.5 rounded-md bg-red-50 text-red-600 border border-red-200 text-[11px] font-bold">
-                      إلزامي
-                    </span>
+                  <input
+                    ref={manualProfileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleManualImageUpload(f, 'profile');
+                      e.target.value = '';
+                    }}
+                  />
+                  <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100 gap-2">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-bold text-gray-900">الصورة الشخصية</h3>
+                      <span className="px-2 py-0.5 rounded-md bg-red-50 text-red-600 border border-red-200 text-[11px] font-bold">
+                        إلزامي
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isUploadingManualPhoto === 'profile'}
+                      onClick={() => manualProfileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-[#1A4D4F]/30 bg-teal-50/60 text-[#1A4D4F] text-xs font-bold hover:bg-teal-100/70 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{isUploadingManualPhoto === 'profile' ? 'جاري الرفع...' : 'رفع من الجهاز'}</span>
+                    </button>
                   </div>
+                  <p className="text-[11px] text-gray-500 mb-3">
+                    إذا لم تظهر الصورة المطلوبة في ملفات PDF الممسوحة ضوئياً، اضغط <strong>رفع من الجهاز</strong> أو التقط لقطة شاشة واضغط <kbd className="px-1.5 py-0.5 bg-gray-100 border border-gray-200 rounded text-[10px] font-mono">Ctrl+V</kbd> هنا مباشرة.
+                  </p>
+                  {processingResult.extractedImages.length === 0 ? (
+                    <div
+                      onClick={() => manualProfileInputRef.current?.click()}
+                      className="border-2 border-dashed border-gray-300 rounded-xl p-8 text-center cursor-pointer hover:border-[#1A4D4F]/60 hover:bg-teal-50/30 transition-colors"
+                    >
+                      <Upload className="w-7 h-7 text-[#1A4D4F] mx-auto mb-2" />
+                      <p className="text-xs font-bold text-gray-700">اضغط لرفع الصورة الشخصية أو الصقها بـ Ctrl+V</p>
+                    </div>
+                  ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     {processingResult.extractedImages.map((imageUrl, index) => {
                       const active = selectedProfileImage === imageUrl;
@@ -3156,16 +3458,48 @@ const handleSave = async () => {
                       );
                     })}
                   </div>
+                  )}
                 </div>
 
                 {/* Full Image Selection */}
                 <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-5">
-                  <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
-                    <h3 className="text-sm font-bold text-gray-900">الصورة بالطول</h3>
-                    <span className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-600 text-[11px] font-semibold">
-                      اختياري
-                    </span>
+                  <input
+                    ref={manualFullInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleManualImageUpload(f, 'full');
+                      e.target.value = '';
+                    }}
+                  />
+                  <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100 gap-2">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-bold text-gray-900">الصورة بالطول</h3>
+                      <span className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-600 text-[11px] font-semibold">
+                        اختياري
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isUploadingManualPhoto === 'full'}
+                      onClick={() => manualFullInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-gray-200 bg-white text-gray-700 text-xs font-semibold hover:bg-gray-50 hover:text-[#1A4D4F] transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{isUploadingManualPhoto === 'full' ? 'جاري الرفع...' : 'رفع من الجهاز'}</span>
+                    </button>
                   </div>
+                  {processingResult.extractedImages.length === 0 ? (
+                    <div
+                      onClick={() => manualFullInputRef.current?.click()}
+                      className="border-2 border-dashed border-gray-200 rounded-xl p-8 text-center cursor-pointer hover:border-[#1A4D4F]/50 hover:bg-gray-50 transition-colors"
+                    >
+                      <ImageIcon className="w-7 h-7 text-gray-400 mx-auto mb-2" />
+                      <p className="text-xs font-semibold text-gray-500">اختياري — اضغط لرفع صورة بالطول</p>
+                    </div>
+                  ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     {processingResult.extractedImages.map((imageUrl, index) => {
                       const active = selectedFullImage === imageUrl;
@@ -3199,6 +3533,7 @@ const handleSave = async () => {
                       );
                     })}
                   </div>
+                  )}
                 </div>
               </div>
 
@@ -3340,7 +3675,7 @@ const handleSave = async () => {
                         onClick={() => router.push(`/admin/homemaidinfo?id=${savedHomemaidId}`)}
                         className="inline-flex items-center gap-1.5 h-10 px-5 rounded-xl bg-[#1A4D4F] text-white text-xs font-bold hover:bg-[#164044] transition-colors shadow-xs cursor-pointer"
                       >
-                        <span>فتح ملف العاملة الآن</span>
+                        <span>{isMaleMode ? 'فتح ملف العامل الآن' : 'فتح ملف العاملة الآن'}</span>
                       </button>
                     )}
                     <button
@@ -3349,7 +3684,7 @@ const handleSave = async () => {
                       className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl border border-emerald-300 bg-white text-emerald-900 text-xs font-bold hover:bg-emerald-100/60 transition-colors cursor-pointer"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
-                      <span>إضافة عاملة أخرى</span>
+                      <span>{isMaleMode ? 'إضافة عامل آخر' : 'إضافة عاملة أخرى'}</span>
                     </button>
                   </div>
                 </div>
@@ -3380,14 +3715,36 @@ const handleSave = async () => {
                   {/* Photos Card */}
                   <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-4 space-y-3.5">
                     <div className="flex items-center justify-between pb-2.5 border-b border-gray-100">
-                      <h3 className="text-sm font-bold text-gray-900">صور العاملة</h3>
-                      <button
-                        type="button"
-                        onClick={() => setCurrentStep('select-images')}
-                        className="text-[11px] font-bold text-[#1A4D4F] hover:underline cursor-pointer"
-                      >
-                        تغيير الصور
-                      </button>
+                      <h3 className="text-sm font-bold text-gray-900">{isMaleMode ? 'صور العامل' : 'صور العاملة'}</h3>
+                      <div className="flex items-center gap-2">
+                        <input
+                          ref={manualProfileInputRef}
+                          type="file"
+                          accept="image/*"
+                          className="sr-only"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleManualImageUpload(f, 'profile');
+                            e.target.value = '';
+                          }}
+                        />
+                        <button
+                          type="button"
+                          disabled={isUploadingManualPhoto === 'profile'}
+                          onClick={() => manualProfileInputRef.current?.click()}
+                          className="text-[11px] font-bold text-[#1A4D4F] hover:underline cursor-pointer disabled:opacity-50"
+                        >
+                          {isUploadingManualPhoto === 'profile' ? 'جاري الرفع...' : 'رفع صورة بديلة'}
+                        </button>
+                        <span className="text-gray-300">|</span>
+                        <button
+                          type="button"
+                          onClick={() => setCurrentStep('select-images')}
+                          className="text-[11px] font-semibold text-gray-500 hover:text-[#1A4D4F] hover:underline cursor-pointer"
+                        >
+                          تغيير
+                        </button>
+                      </div>
                     </div>
                     <div className="grid grid-cols-2 lg:grid-cols-1 gap-3">
                       <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-2.5">
@@ -3797,12 +4154,16 @@ const handleSave = async () => {
                                     colsClass: 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3',
                                     entries: [...educationInfo, ...languagesInfo, ...experienceInfo],
                                   },
-                                  {
-                                    id: 'skills',
-                                    title: 'المهارات',
-                                    colsClass: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4',
-                                    entries: skillsInfo,
-                                  },
+                                  ...(!isMaleMode
+                                    ? [
+                                        {
+                                          id: 'skills',
+                                          title: 'المهارات',
+                                          colsClass: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4',
+                                          entries: skillsInfo,
+                                        },
+                                      ]
+                                    : []),
                                 ].filter((g) => g.entries.length > 0);
 
                                 const renderFieldTile = ([key, value]: [string, any]) => {
@@ -4295,7 +4656,7 @@ const handleSave = async () => {
                     dir="rtl"
                     className="absolute left-0 top-full mt-1.5 w-56 max-h-60 overflow-y-auto bg-white border border-gray-200 rounded-xl shadow-2xl py-1 z-50"
                   >
-                    {PHONE_COUNTRY_PREFIXES.map((p) => {
+                    {activePhonePrefixes.map((p) => {
                       const optFlag = getCountryFlagUrl(p.country);
                       const isActive = p.dial === phoneDialCode;
                       return (
@@ -4443,7 +4804,7 @@ const handleSave = async () => {
             }
           >
             <option value="">اختر المهنة</option>
-            {professions.map((prof) => (
+            {filteredProfessionsByGender.map((prof) => (
               <option key={prof.id} value={prof.name}>
                 {prof.name}
               </option>
@@ -4545,7 +4906,7 @@ const handleSave = async () => {
             <option value="">اختر الحالة الاجتماعية</option>
             {maritalStatusOptions.map((status) => (
               <option key={status} value={status}>
-                {status}
+                {formatMaritalStatusLabel(status, isMaleMode)}
               </option>
             ))}
           </select>
@@ -5061,6 +5422,15 @@ const handleSave = async () => {
       
       // إذا كانت القيمة غير صحيحة، استبدل displayValue بقيمة فارغة للعرض
       let finalDisplayValue = shouldHideValue ? '' : displayValue;
+      if (
+        (key === 'maritalStatus' ||
+          key === 'marital_status' ||
+          key === 'MaritalStatus' ||
+          key === 'maritalstatus') &&
+        finalDisplayValue
+      ) {
+        finalDisplayValue = formatMaritalStatusLabel(String(finalDisplayValue), isMaleMode);
+      }
       if (key === 'gender' || key === 'Gender' || key === 'sex' || key === 'Sex') {
         const g = String(finalDisplayValue || '').trim().toLowerCase();
         if (g === 'male' || g === 'm' || g === 'ذكر') finalDisplayValue = 'ذكر';
@@ -5391,7 +5761,7 @@ const handleSave = async () => {
                           weight: pick('weight', 'Weight'),
                           Salary: pick('salary', 'Salary'),
                           profession: {
-                            name: pick('job_title', 'JobTitle', 'profession', 'Profession', 'job', 'Job') || 'عاملة منزلية',
+                            name: pick('job_title', 'JobTitle', 'profession', 'Profession', 'job', 'Job') || (isMaleMode ? 'عامل منزلي' : 'عاملة منزلية'),
                           },
                           Education: pick('educationLevel', 'EducationLevel', 'education_level', 'education', 'Education'),
                           Experience: pick('experience', 'Experience', 'experience_level'),
@@ -5418,7 +5788,7 @@ const handleSave = async () => {
                           const l = raw.toLowerCase();
                           if (!raw || l === 'غير محدد') return <span className="text-gray-400 text-[11px]">—</span>;
                           if (l.includes('لا تجيد') || l.includes('لا يجيد') || l === 'non' || l.startsWith('non ') || l.startsWith('non-') || l === 'none') {
-                            return <span className="text-red-600 font-bold text-[11px]">لا تجيد</span>;
+                            return <span className="text-red-600 font-bold text-[11px]">{isMaleMode ? 'لا يجيد' : 'لا تجيد'}</span>;
                           }
                           let filled = 3;
                           if (l.includes('ممتاز') || l.includes('excellent') || l.includes('expert') || l.includes('fluent')) filled = 5;
@@ -5603,26 +5973,28 @@ const handleSave = async () => {
                                   </div>
                                 </div>
 
-                                {/* Skills */}
-                                <div className="rounded-xl border border-gray-200 overflow-hidden">
-                                  <div className="bg-[#1A4D4F] text-white px-3 py-1.5 flex items-center justify-between text-xs font-bold">
-                                    <span>المهارات</span>
-                                    <span className="text-[10px] text-teal-200 font-semibold">Skills</span>
+                                {/* Skills (Hidden for male workers) */}
+                                {!isMaleMode && (
+                                  <div className="rounded-xl border border-gray-200 overflow-hidden">
+                                    <div className="bg-[#1A4D4F] text-white px-3 py-1.5 flex items-center justify-between text-xs font-bold">
+                                      <span>المهارات</span>
+                                      <span className="text-[10px] text-teal-200 font-semibold">Skills</span>
+                                    </div>
+                                    <div className="grid grid-cols-2 text-xs">
+                                      {previewSkills.map((s, idx) => (
+                                        <div
+                                          key={s.label}
+                                          className={`px-3 py-2 flex items-center justify-between gap-2 ${
+                                            idx < previewSkills.length - 2 ? 'border-b border-gray-100' : ''
+                                          } ${idx % 2 === 0 ? 'border-l border-gray-100' : ''}`}
+                                        >
+                                          <span className="text-gray-500">{s.label}</span>
+                                          {renderPreviewStars(s.val)}
+                                        </div>
+                                      ))}
+                                    </div>
                                   </div>
-                                  <div className="grid grid-cols-2 text-xs">
-                                    {previewSkills.map((s, idx) => (
-                                      <div
-                                        key={s.label}
-                                        className={`px-3 py-2 flex items-center justify-between gap-2 ${
-                                          idx < previewSkills.length - 2 ? 'border-b border-gray-100' : ''
-                                        } ${idx % 2 === 0 ? 'border-l border-gray-100' : ''}`}
-                                      >
-                                        <span className="text-gray-500">{s.label}</span>
-                                        {renderPreviewStars(s.val)}
-                                      </div>
-                                    ))}
-                                  </div>
-                                </div>
+                                )}
 
                                 {previewWorker.FullPicture && previewWorker.FullPicture !== previewWorker.Picture && (
                                   <div className="rounded-xl border border-gray-200 p-2.5 flex items-center gap-3 bg-gray-50/60">
@@ -5675,7 +6047,7 @@ const handleSave = async () => {
                   ) : (
                     <>
                       <Save className="w-4 h-4" />
-                      <span>حفظ ملف العاملة</span>
+                      <span>{isMaleMode ? 'حفظ ملف العامل' : 'حفظ ملف العاملة'}</span>
                     </>
                   )}
                 </button>
