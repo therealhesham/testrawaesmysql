@@ -161,6 +161,10 @@ function HomeMaidInfo() {
     updatedAt: "",
   });
 
+  const isMaleProfile = ['male', 'm', 'ذكر', 'رجالي'].includes(
+    String(formData.gender || '').toLowerCase().trim()
+  );
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasExistingOrder, setHasExistingOrder] = useState(false);
@@ -1652,9 +1656,6 @@ function HomeMaidInfo() {
                       <span className="text-xs font-mono font-semibold text-gray-400">#{id}</span>
                       <span className="text-gray-300">•</span>
                       {(() => {
-                        const isMaleProfile = ['male', 'm', 'ذكر', 'رجالي'].includes(
-                          String(formData.gender || '').toLowerCase().trim()
-                        );
                         return activeOrd ? (
                           <button
                             type="button"
