@@ -1361,6 +1361,9 @@ export default function WorkersDirectoryPage({
 
   const [pageSize, setPageSize] = useState<string>('10');
   const [pageSizeLoaded, setPageSizeLoaded] = useState(false);
+  const [urlReady, setUrlReady] = useState(false);
+  const initialUrlRestoredRef = useRef(false);
+  const pendingInitialPageRef = useRef<number | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
@@ -1632,9 +1635,11 @@ export default function WorkersDirectoryPage({
     setPageSizeLoaded(true);
   }, []);
 
-  // Sync ?tab=rental|recruitment and ?status=available|reserved|not_approved from URL
+  // استعادة التبويب والحالة ورقم الصفحة من الرابط عند فتح الصفحة أو الرجوع للخلف (Back)
   useEffect(() => {
-    if (!router.isReady) return;
+    if (!router.isReady || initialUrlRestoredRef.current) return;
+    initialUrlRestoredRef.current = true;
+
     const t = String(router.query.tab || '').toLowerCase();
     if (t === 'rental' || t === 'recruitment') {
       setContractType(t);
@@ -1643,7 +1648,13 @@ export default function WorkersDirectoryPage({
     if (st === 'available' || st === 'reserved' || st === 'not_approved' || st === 'all') {
       setStatusTab(st);
     }
-  }, [router.isReady, router.query.tab, router.query.status]);
+    const parsedPage = parseInt(String(router.query.page || '1'), 10);
+    if (Number.isFinite(parsedPage) && parsedPage > 1) {
+      pendingInitialPageRef.current = parsedPage;
+      setCurrentPage(parsedPage);
+    }
+    setUrlReady(true);
+  }, [router.isReady, router.query.tab, router.query.status, router.query.page]);
 
   // Close dropdown menus on click outside
   useEffect(() => {
@@ -1732,9 +1743,44 @@ export default function WorkersDirectoryPage({
         setRecruitmentCount(json.recruitment ?? 0);
         setRentalCount(json.rental ?? 0);
         if (json.statusCounts) setStatusCounts(json.statusCounts);
-        setCurrentPage(effectiveLimit === 'all' ? 1 : page);
+        const resolvedPage = effectiveLimit === 'all' ? 1 : page;
+        setCurrentPage(resolvedPage);
         if (!silent) setSelectedIds([]);
         hasLoadedOnceRef.current = true;
+
+        // مزامنة رقم الصفحة والتبويب في الرابط بدون إعادة تحميل حتى يعود الموظف لنفس الصفحة عند الضغط على "رجوع"
+        if (!silent && router.isReady) {
+          const nextQuery: Record<string, any> = { ...router.query };
+          if (resolvedPage > 1) {
+            nextQuery.page = String(resolvedPage);
+          } else {
+            delete nextQuery.page;
+          }
+          if (statusTab !== 'all') {
+            nextQuery.status = statusTab;
+          } else {
+            delete nextQuery.status;
+          }
+          if (contractType !== 'recruitment') {
+            nextQuery.tab = contractType;
+          } else {
+            delete nextQuery.tab;
+          }
+          const curPageStr = router.query.page ? String(router.query.page) : undefined;
+          const curStatusStr = router.query.status ? String(router.query.status) : undefined;
+          const curTabStr = router.query.tab ? String(router.query.tab) : undefined;
+          if (
+            curPageStr !== nextQuery.page ||
+            curStatusStr !== nextQuery.status ||
+            curTabStr !== nextQuery.tab
+          ) {
+            router.replace(
+              { pathname: router.pathname, query: nextQuery },
+              undefined,
+              { shallow: true }
+            );
+          }
+        }
       } catch (err: any) {
         if (err?.name === 'AbortError') return;
         console.error(err);
@@ -1750,9 +1796,11 @@ export default function WorkersDirectoryPage({
   );
 
   useEffect(() => {
-    if (!pageSizeLoaded) return;
-    fetchData(1, pageSize);
-  }, [fetchData, pageSize, pageSizeLoaded]);
+    if (!pageSizeLoaded || !urlReady) return;
+    const targetPage = pendingInitialPageRef.current ?? 1;
+    pendingInitialPageRef.current = null;
+    fetchData(targetPage, pageSize);
+  }, [fetchData, pageSize, pageSizeLoaded, urlReady]);
 
   const handleSwitchContractType = (nextType: 'recruitment' | 'rental') => {
     if (nextType === contractType) return;
