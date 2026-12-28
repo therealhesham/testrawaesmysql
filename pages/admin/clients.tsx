@@ -15,6 +15,7 @@ import { jwtDecode } from 'jwt-decode';
 import prisma from 'lib/prisma';
 import ColumnSelector from '../../components/ColumnSelector';
 import { useRouter } from 'next/router';
+import { getPaginationWindow } from 'lib/useUrlPagination';
 
 interface Order {
   id: number;
@@ -1000,22 +1001,26 @@ const arabicRegionMap: { [key: string]: string } = {
                       >
                         السابق
                       </button>
-                      {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
-                        <button
-                          key={page}
-                          onClick={() => {
-                            setCurrentPage(page);
-                            setExpandedClientId(null);
-                          }}
-                          className={`px-2.5 py-1 border rounded text-md ${
-                            currentPage === page
-                              ? 'border-teal-900 bg-teal-900 text-white'
-                              : 'border-gray-300 bg-gray-50 text-gray-800'
-                          }`}
-                        >
-                          {page}
-                        </button>
-                      ))}
+                      {getPaginationWindow(currentPage, totalPages).map((item) =>
+                        typeof item === 'string' ? (
+                          <span key={item} className="px-2 py-1 text-gray-400 select-none">...</span>
+                        ) : (
+                          <button
+                            key={item}
+                            onClick={() => {
+                              setCurrentPage(item);
+                              setExpandedClientId(null);
+                            }}
+                            className={`px-2.5 py-1 border rounded text-md cursor-pointer tabular-nums ${
+                              currentPage === item
+                                ? 'border-teal-900 bg-teal-900 text-white'
+                                : 'border-gray-300 bg-gray-50 text-gray-800'
+                            }`}
+                          >
+                            {item}
+                          </button>
+                        )
+                      )}
                       <button
                         onClick={() => setCurrentPage((prev) => Math.min(prev + 1, totalPages))}
                         disabled={currentPage === totalPages}

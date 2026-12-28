@@ -11,6 +11,7 @@ import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 import ExcelJS from 'exceljs';
 import { useRouter } from 'next/router';
+import { useUrlPage } from 'lib/useUrlPagination';
 import { jwtDecode } from 'jwt-decode';
 import prisma from 'pages/api/globalprisma';
 import { getSuccessMessage, getErrorMessage } from 'utils/translations';
@@ -183,7 +184,7 @@ export default function Dashboard({ hasPermission, initialData }: DashboardProps
   const [isLoading, setIsLoading] = useState(false);
   const [isRevalidating, setIsRevalidating] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
+  const { page: currentPage, setPage: setCurrentPage } = useUrlPage(1);
   const [pageSize] = useState(10);
   const [formData, setFormData] = useState({
     searchTerm: '',

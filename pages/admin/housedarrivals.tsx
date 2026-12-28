@@ -12,6 +12,7 @@ import { format } from 'date-fns';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 import { useRouter } from 'next/router';
+import { useUrlPage, getPaginationWindow } from 'lib/useUrlPagination';
 // Interfaces
 // import "";
 import ExcelJS from 'exceljs';
@@ -784,7 +785,7 @@ useEffect(()=>{
   useEffect(() => {
     console.log('tabCounts updated:', tabCounts);
   }, [tabCounts]);
-  const [page, setPage] = useState(1);
+  const { page, setPage } = useUrlPage(1);
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
   const [activeTab, setActiveTab] = useState<'recruitment' | 'rental'>('recruitment');
@@ -5686,17 +5687,24 @@ const confirmDeleteNote = async () => {
                   >
                     التالي
                   </button>
-                  {Array.from({ length: Math.ceil((housingStatus === 'housed' ? totalCount : departedTotalCount) / pageSize) }, (_, i) => i + 1).map((p) => (
-                    <button
-                      key={p}
-                      onClick={() => handlePageChange(p)}
-                      className={`border ${
-                        p === page ? 'border-teal-800 bg-teal-800 text-white' : 'border-gray-300 bg-gray-100 text-gray-700'
-                      } py-1 px-2 rounded-sm text-md`}
-                    >
-                      {p}
-                    </button>
-                  ))}
+                  {getPaginationWindow(
+                    page,
+                    Math.ceil((housingStatus === 'housed' ? totalCount : departedTotalCount) / pageSize)
+                  ).map((item) =>
+                    typeof item === 'string' ? (
+                      <span key={item} className="px-2 py-1 text-gray-400 select-none">...</span>
+                    ) : (
+                      <button
+                        key={item}
+                        onClick={() => handlePageChange(item)}
+                        className={`border ${
+                          item === page ? 'border-teal-800 bg-teal-800 text-white' : 'border-gray-300 bg-gray-100 text-gray-700'
+                        } py-1 px-2.5 rounded-sm text-md cursor-pointer tabular-nums`}
+                      >
+                        {item}
+                      </button>
+                    )
+                  )}
                   <button
                     onClick={() => handlePageChange(page - 1)}
                     disabled={page === 1}

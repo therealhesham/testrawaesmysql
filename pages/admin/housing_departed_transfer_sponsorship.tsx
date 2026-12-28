@@ -5,6 +5,7 @@ import axios from 'axios';
 import Style from 'styles/Home.module.css';
 import { Search } from 'lucide-react';
 import { useRouter } from 'next/router';
+import { useUrlPage } from 'lib/useUrlPagination';
 import prisma from 'pages/api/globalprisma';
 import { jwtDecode } from 'jwt-decode';
 
@@ -81,7 +82,7 @@ export default function HousingDepartedTransferSponsorship({ user }: { user: str
   const router = useRouter();
   const [workers, setWorkers] = useState<HousedWorkerRow[]>([]);
   const [locations, setLocations] = useState<InHouseLocation[]>([]);
-  const [page, setPage] = useState(1);
+  const { page, setPage } = useUrlPage(1);
   const [totalCount, setTotalCount] = useState(0);
   const [activeTab, setActiveTab] = useState<'recruitment' | 'rental'>('recruitment');
   const [searchName, setSearchName] = useState('');

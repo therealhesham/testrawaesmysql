@@ -12,6 +12,7 @@ import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import { useRouter } from 'next/router';
+import { useUrlPage } from 'lib/useUrlPagination';
 import { FaRecycle, FaTrashRestore } from 'react-icons/fa';
 import ExcelJS from 'exceljs';
 import { jwtDecode } from 'jwt-decode';
@@ -25,7 +26,7 @@ export default function Dashboard() {
   const [homemaids, setHomemaids] = useState([]);
   const [offices, setOffices] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
+  const { page: currentPage, setPage: setCurrentPage, isUrlReady } = useUrlPage(1);
   const [totalCount, setTotalCount] = useState(0);
   const [pageSize] = useState(10);
   const [formData, setFormData] = useState({
@@ -608,8 +609,9 @@ const fetchFilteredDataExporting = async () => {
   }, []);
 
   useEffect(() => {
+    if (!isUrlReady) return;
     newOrdersList(currentPage);
-  }, [currentPage, ageFilter, nationalityFilter, formData.searchTerm]);
+  }, [currentPage, ageFilter, nationalityFilter, formData.searchTerm, isUrlReady]);
 
   const clientOptions = clients?.map(client => ({
     value: client.id,

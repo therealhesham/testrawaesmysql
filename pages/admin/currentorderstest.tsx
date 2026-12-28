@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react'; // أضف useCallback
 import { useRouter } from 'next/router';
+import { useUrlPage } from 'lib/useUrlPagination';
 import { DocumentDownloadIcon, TableIcon } from '@heroicons/react/outline';
 import { Search, ChevronDown, X, Columns, Hash, Phone, CreditCard, Book, FileText, Filter, Check, Calendar } from 'lucide-react';
 import Layout from 'example/containers/Layout';
@@ -448,7 +449,8 @@ export default function Dashboard({
   // Initial data based on the default contract type ("recruitment")
   const [data, setData] = useState(recruitmentData || []);
 
-  const [currentPage, setCurrentPage] = useState(1);
+  const { page: currentPage, setPage: setCurrentPage, isUrlReady } = useUrlPage(1);
+  const hasInitialFetchedRef = useRef(false);
   const [totalCount, setTotalCount] = useState(initialCounts?.recruitment || 0); // Start with recruitment total
   const [totalPages, setTotalPages] = useState(Math.ceil((initialCounts?.recruitment || 0) / 10)); // Calculate initial total pages based on recruitment count
 
@@ -892,12 +894,16 @@ useEffect(() => {
 
   // Effect to refetch data when contract type or filters change
   useEffect(() => {
-    if (hasPermission && !isCheckingAuth) {
-      // Reset page to 1 when filters or contract type change
-      setCurrentPage(1);
-      fetchData(1);
+    if (hasPermission && !isCheckingAuth && isUrlReady) {
+      if (!hasInitialFetchedRef.current) {
+        hasInitialFetchedRef.current = true;
+        fetchData(currentPage);
+      } else {
+        setCurrentPage(1);
+        fetchData(1);
+      }
     }
-  }, [contractType, searchTerm, nationality, office, status, dateFrom, dateTo, financialStatusFilter, genderFilter, contractCategoryFilter, hasPermission, isCheckingAuth, fetchData]);
+  }, [contractType, searchTerm, nationality, office, status, dateFrom, dateTo, financialStatusFilter, genderFilter, contractCategoryFilter, hasPermission, isCheckingAuth, isUrlReady, fetchData]);
 
 const exportedData = async ()=>{
 

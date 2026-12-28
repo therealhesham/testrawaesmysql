@@ -1,6 +1,7 @@
 import Head from 'next/head';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/router';
+import { useUrlPage } from 'lib/useUrlPagination';
 import axios from 'axios';
 import Layout from 'example/containers/Layout';
 import Select from 'react-select';
@@ -28,7 +29,8 @@ export default function AccountingReviewPage() {
   const [foreignOfficeFees, setForeignOfficeFees] = useState<any[]>([]);
   const [loadingForeignOfficeFees, setLoadingForeignOfficeFees] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const [currentPage, setCurrentPage] = useState(1);
+  const { page: currentPage, setPage: setCurrentPage, isUrlReady } = useUrlPage(1);
+  const skipFirstPageResetRef = useRef(true);
   const [pageSize, setPageSize] = useState(15);
   const [currentUserId, setCurrentUserId] = useState<number | null>(null);
   const [currentUserName, setCurrentUserName] = useState<string>('');
@@ -2789,10 +2791,15 @@ export default function AccountingReviewPage() {
   const totalTax = currentList.reduce((sum, o) => sum + (parseFloat(o.TaxAmount) || 0), 0);
   const totalNet = currentList.reduce((sum, o) => sum + (parseFloat(o.AmountWithoutTax) || 0), 0);
 
-  // Reset pagination on tab or search change
+  // Reset pagination on tab or search change (skip initial mount so ?page=N is preserved)
   useEffect(() => {
+    if (!isUrlReady) return;
+    if (skipFirstPageResetRef.current) {
+      skipFirstPageResetRef.current = false;
+      return;
+    }
     setCurrentPage(1);
-  }, [activeTab, subTab, searchTerm, orderGenderFilter]);
+  }, [activeTab, subTab, searchTerm, orderGenderFilter, isUrlReady]);
 
   const combinedContractItems = useMemo(() => {
     const orderItems = filteredOrders.map((o) => ({

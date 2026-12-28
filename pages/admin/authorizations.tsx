@@ -8,6 +8,7 @@ import { FileExcelFilled, FilePdfFilled } from '@ant-design/icons';
 import { jwtDecode } from 'jwt-decode';
 import prisma from 'pages/api/globalprisma';
 import Layout from 'example/containers/Layout';
+import { getPaginationWindow } from 'lib/useUrlPagination';
 import * as XLSX from 'xlsx';
 
 import jsPDF from 'jspdf';
@@ -686,19 +687,23 @@ const handleExportPDF = async () => {
                 >
                   السابق
                 </button>
-                {[...Array(totalPages)].map((_, i) => (
-                  <button
-                    key={i}
-                    onClick={() => handlePageChange(i + 1)}
-                    className={`flex items-center justify-center min-w-[40px] h-[40px] px-3 border-2 rounded-lg text-sm font-medium transition-all duration-200 ${
-                      currentPage === i + 1
-                        ? 'border-teal-800 bg-teal-800 text-white shadow-md'
-                        : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50 hover:border-teal-600'
-                    }`}
-                  >
-                    {i + 1}
-                  </button>
-                ))}
+                {getPaginationWindow(currentPage, totalPages).map((item) =>
+                  typeof item === 'string' ? (
+                    <span key={item} className="flex items-center justify-center px-2 text-gray-400 select-none">...</span>
+                  ) : (
+                    <button
+                      key={item}
+                      onClick={() => handlePageChange(item)}
+                      className={`flex items-center justify-center min-w-[40px] h-[40px] px-3 border-2 rounded-lg text-sm font-medium transition-all duration-200 cursor-pointer tabular-nums ${
+                        currentPage === item
+                          ? 'border-teal-800 bg-teal-800 text-white shadow-md'
+                          : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50 hover:border-teal-600'
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  )
+                )}
                 <button
                   onClick={() => handlePageChange(currentPage + 1)}
                   disabled={currentPage === totalPages}

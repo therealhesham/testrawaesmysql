@@ -9,6 +9,7 @@ import MessageDetails from 'components/MessageDetails';
 import Modal from 'components/modal';
 import Style from 'styles/Home.module.css';
 import Layout from 'example/containers/Layout';
+import { getPaginationWindow } from 'lib/useUrlPagination';
 
 export default function MessagesPage() {
   const [activeTab, setActiveTab] = useState('all');
@@ -168,16 +169,23 @@ useEffect(()=>{
             >
               التالي
             </a>
-            {[...Array(totalPages)].map((_, i) => (
-              <a
-                key={i}
-                href="#"
-                className={`px-2 py-0.5 min-w-5 h-4.5 flex items-center justify-center border rounded-sm text-md ${currentPage === i + 1 ? 'border-[#1a4d4f] bg-[#1a4d4f] text-white' : 'border-[#e0e0e0] bg-[#f7f8fa]'}`}
-                onClick={() => handlePageChange(i + 1)}
-              >
-                {i + 1}
-              </a>
-            ))}
+            {getPaginationWindow(currentPage, totalPages).map((item) =>
+              typeof item === 'string' ? (
+                <span key={item} className="px-1.5 text-gray-400 select-none">...</span>
+              ) : (
+                <a
+                  key={item}
+                  href="#"
+                  className={`px-2 py-0.5 min-w-5 h-4.5 flex items-center justify-center border rounded-sm text-md tabular-nums ${currentPage === item ? 'border-[#1a4d4f] bg-[#1a4d4f] text-white' : 'border-[#e0e0e0] bg-[#f7f8fa]'}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    handlePageChange(item);
+                  }}
+                >
+                  {item}
+                </a>
+              )
+            )}
             <a
               href="#"
               className={`px-2 py-0.5 min-w-5 h-4.5 flex items-center justify-center border border-[#e0e0e0] rounded-sm text-md bg-[#f7f8fa] ${currentPage === 1 ? 'opacity-50 cursor-not-allowed' : ''}`}

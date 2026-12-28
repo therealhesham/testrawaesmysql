@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
+import { useUrlPage, getPaginationWindow } from 'lib/useUrlPagination';
 import Layout from 'example/containers/Layout';
 import Style from "styles/Home.module.css";
 import jsPDF from 'jspdf';
@@ -65,7 +66,7 @@ const ClientAccountsPage = () => {
   const [searchTerm, setSearchTerm] = useState('');
 
   // Pagination
-  const [currentPage, setCurrentPage] = useState(1);
+  const { page: currentPage, setPage: setCurrentPage, isUrlReady } = useUrlPage(1);
   const [totalPages, setTotalPages] = useState(1);
 
   // Edit modal
@@ -153,8 +154,9 @@ const ClientAccountsPage = () => {
   };
 
   useEffect(() => {
+    if (!isUrlReady) return;
     fetchData();
-  }, [currentPage, selectedOffice, selectedClient, fromDate, toDate, selectedForeignOffice, activeTab]);
+  }, [currentPage, selectedOffice, selectedClient, fromDate, toDate, selectedForeignOffice, activeTab, isUrlReady]);
 
   useEffect(() => {
     fetchTabCounts();
@@ -968,27 +970,31 @@ function getDate(date: string) {
 
           {/* Pagination */}
           {totalPages > 1 && (
-            <div className="flex justify-center mt-6 gap-2">
+            <div className="flex flex-wrap justify-center items-center mt-6 gap-1.5">
               <button
                 onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
                 disabled={currentPage === 1}
-                className="px-3 py-2 bg-gray-200 text-gray-700 rounded disabled:opacity-50"
+                className="px-3 py-2 bg-gray-200 text-gray-700 rounded disabled:opacity-50 cursor-pointer"
               >
                 السابق
               </button>
-              {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
-                <button
-                  key={page}
-                  onClick={() => setCurrentPage(page)}
-                  className={`px-3 py-2 rounded ${
-                    page === currentPage
-                      ? 'bg-teal-800 text-white'
-                      : 'bg-gray-200 text-gray-700'
-                  }`}
-                >
-                  {page}
-                </button>
-              ))}
+              {getPaginationWindow(currentPage, totalPages).map((item) =>
+                typeof item === 'string' ? (
+                  <span key={item} className="px-2 py-2 text-gray-400 select-none">...</span>
+                ) : (
+                  <button
+                    key={item}
+                    onClick={() => setCurrentPage(item)}
+                    className={`min-w-[36px] px-3 py-2 rounded cursor-pointer tabular-nums ${
+                      item === currentPage
+                        ? 'bg-teal-800 text-white font-bold'
+                        : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+                    }`}
+                  >
+                    {item}
+                  </button>
+                )
+              )}
               <button
                 onClick={() => setCurrentPage(Math.min(totalPages, currentPage + 1))}
                 disabled={currentPage === totalPages}

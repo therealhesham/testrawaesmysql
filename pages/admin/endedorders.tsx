@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DocumentDownloadIcon, TableIcon } from '@heroicons/react/outline';
 import { Search, ChevronDown, Phone, CreditCard, Book, Hash, Star, RefreshCw } from 'lucide-react';
 import Layout from 'example/containers/Layout';
@@ -9,6 +9,7 @@ import ExcelJS from 'exceljs';
 import prisma from 'pages/api/globalprisma';
 import { jwtDecode } from 'jwt-decode';
 import { useRouter } from 'next/router';
+import { useUrlPage } from 'lib/useUrlPagination';
 import RatingModal from 'components/RatingModal';
 import AlertModal from 'components/AlertModal';
 import Head from 'next/head';
@@ -108,7 +109,8 @@ function getTransactionDuration(order: OrderData): string {
 
 export default function Dashboard() {
   const [data, setData] = useState<OrderData[]>([]);
-  const [currentPage, setCurrentPage] = useState(1);
+  const { page: currentPage, setPage: setCurrentPage, isUrlReady } = useUrlPage(1);
+  const hasInitialFetchedRef = useRef(false);
   const [totalCount, setTotalCount] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [contractType, setContractType] = useState('recruitment');
@@ -304,10 +306,13 @@ export default function Dashboard() {
   }
 
   useEffect(() => {
+    if (!isUrlReady) return;
     const abortController = new AbortController();
     const signal = abortController.signal;
-    
-    fetchData(1, signal);
+
+    const targetPage = !hasInitialFetchedRef.current ? currentPage : 1;
+    hasInitialFetchedRef.current = true;
+    fetchData(targetPage, signal);
     fetchCounts(signal);
     
     return () => {

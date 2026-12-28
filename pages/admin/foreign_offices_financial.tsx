@@ -4,6 +4,7 @@ import axios from 'axios';
 import type { ChangeEvent } from 'react';
 import Layout from 'example/containers/Layout';
 import { useRouter } from 'next/router';
+import { useUrlPage } from 'lib/useUrlPagination';
 import Style from "styles/Home.module.css";
 import { FileExcelOutlined, FilePdfOutlined, HistoryOutlined } from '@ant-design/icons';
 import jsPDF from 'jspdf';
@@ -111,6 +112,9 @@ export default function ForeignOfficesFinancial() {
   const PAGE_SIZE_STORAGE_KEY = 'foreign_offices_financial_page_size';
   const [pageSize, setPageSize] = useState<string>('10');
   const [pageSizeLoaded, setPageSizeLoaded] = useState(false);
+  const { page: urlPage, setPage: setUrlPage, isUrlReady } = useUrlPage(1);
+  const initialOfficeAutoSetRef = useRef(false);
+  const hasInitialFetchedRef = useRef(false);
   const [overallTotals, setOverallTotals] = useState<{ debit: number; credit: number; balance: number } | null>(null);
   const [pagination, setPagination] = useState<PaginationData>({
     page: 1,
@@ -306,9 +310,18 @@ export default function ForeignOfficesFinancial() {
   }, []);
 
   useEffect(() => {
-    if (!pageSizeLoaded) return;
-    fetchFinancialRecords(1, pageSize);
-  }, [filters, searchTerm, pageSize, pageSizeLoaded]);
+    if (!pageSizeLoaded || !isUrlReady) return;
+    if (!hasInitialFetchedRef.current) {
+      hasInitialFetchedRef.current = true;
+      fetchFinancialRecords(urlPage, pageSize);
+    } else if (initialOfficeAutoSetRef.current) {
+      initialOfficeAutoSetRef.current = false;
+      fetchFinancialRecords(urlPage, pageSize);
+    } else {
+      setUrlPage(1);
+      fetchFinancialRecords(1, pageSize);
+    }
+  }, [filters, searchTerm, pageSize, pageSizeLoaded, isUrlReady]);
 
   const fetchOffices = async () => {
     setLoadingOffices(true);
@@ -325,6 +338,7 @@ export default function ForeignOfficesFinancial() {
           )[0];
           
           if (topOffice && topOffice._count?.financialRecords > 0) {
+            initialOfficeAutoSetRef.current = true;
             setFilters(prev => ({ ...prev, officeId: topOffice.id.toString() }));
           }
         }
@@ -411,6 +425,7 @@ export default function ForeignOfficesFinancial() {
   }
 
   const handlePageChange = (newPage: number) => {
+    setUrlPage(newPage);
     fetchFinancialRecords(newPage);
   };
 

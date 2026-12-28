@@ -1,6 +1,7 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import Head from 'next/head';
 import { useRouter } from 'next/router';
+import { useUrlPage } from 'lib/useUrlPagination';
 import axios from 'axios';
 import Layout from 'example/containers/Layout';
 import Style from 'styles/Home.module.css';
@@ -337,7 +338,8 @@ export default function HousingDeparturesPage({
   const [loading, setLoading] = useState(true);
   const [totalCount, setTotalCount] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
-  const [page, setPage] = useState(1);
+  const { page, setPage, isUrlReady } = useUrlPage(1);
+  const skipFirstSearchResetRef = useRef(true);
   const [pageSize, setPageSize] = useState(10);
   const [activeSection, setActiveSection] = useState<DepartureSection>('temporary');
   const [activeCategory, setActiveCategory] = useState<DepartureCategoryTab>('temp_all');
@@ -353,8 +355,13 @@ export default function HousingDeparturesPage({
   }, [searchQuery]);
 
   useEffect(() => {
+    if (!isUrlReady) return;
+    if (skipFirstSearchResetRef.current) {
+      skipFirstSearchResetRef.current = false;
+      return;
+    }
     setPage(1);
-  }, [debouncedSearchQuery]);
+  }, [debouncedSearchQuery, isUrlReady]);
   const [selectedLocation, setSelectedLocation] = useState<string>('');
   const [selectedContractType, setSelectedContractType] = useState<string>('');
   const [selectedNationality, setSelectedNationality] = useState<string>('');

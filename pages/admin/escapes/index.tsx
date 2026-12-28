@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import Head from 'next/head';
 import axios from 'axios';
+import { useUrlPage } from 'lib/useUrlPagination';
 import {
   UserX,
   Plane,
@@ -158,7 +159,7 @@ export default function EscapesDashboardPage() {
   const [availableNationalities, setAvailableNationalities] = useState<string[]>([]);
   const [availableOffices, setAvailableOffices] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [page, setPage] = useState(1);
+  const { page, setPage } = useUrlPage(1);
   const [pageSize, setPageSize] = useState(15);
   const [totalPages, setTotalPages] = useState(1);
   const [totalCount, setTotalCount] = useState(0);

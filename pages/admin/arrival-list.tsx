@@ -14,6 +14,7 @@ import 'jspdf-autotable';
 import Style from 'styles/Home.module.css';
 import Select from 'react-select';
 import { useRouter } from 'next/router';
+import { useUrlPage } from 'lib/useUrlPagination';
 import { jwtDecode } from 'jwt-decode';
 import prisma from 'pages/api/globalprisma';
 import { X, Search, FileText, Check, AlertCircle, Calendar, Clock, RefreshCw } from 'lucide-react';
@@ -1173,55 +1174,84 @@ const Pagination = ({
   currentPage: number;
   totalPages: number;
   setPage: (page: number) => void;
-}) => (
-  <div className="flex flex-col sm:flex-row justify-between items-center gap-4 bg-white rounded-2xl border border-gray-100 p-5 shadow-sm">
-    <p className="text-sm font-medium text-gray-500">
-      عرض <span className="text-gray-800">{(currentPage - 1) * 10 + 1}</span> إلى <span className="text-gray-800">{Math.min(currentPage * 10, totalPages * 10)}</span> من <span className="text-gray-850 font-bold">{totalPages * 10}</span> نتيجة
-    </p>
-    <nav className="flex items-center gap-1">
-      <button
-        className={`px-3 py-2 text-sm rounded-xl border border-gray-200 bg-white text-gray-700 font-medium hover:bg-gray-50 transition-all ${
-          currentPage === 1 ? 'opacity-40 cursor-not-allowed' : ''
-        }`}
-        onClick={(e) => {
-          e.preventDefault();
-          if (currentPage > 1) setPage(currentPage - 1);
-        }}
-        disabled={currentPage === 1}
-      >
-        السابق
-      </button>
-      {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
+}) => {
+  const safeTotal = Math.max(1, totalPages || 1);
+  const pageItems: Array<number | 'ellipsis-start' | 'ellipsis-end'> = [];
+
+  if (safeTotal <= 7) {
+    for (let i = 1; i <= safeTotal; i++) pageItems.push(i);
+  } else {
+    pageItems.push(1);
+    const start = Math.max(2, currentPage - 1);
+    const end = Math.min(safeTotal - 1, currentPage + 1);
+
+    if (start > 2) pageItems.push('ellipsis-start');
+    for (let i = start; i <= end; i++) pageItems.push(i);
+    if (end < safeTotal - 1) pageItems.push('ellipsis-end');
+    pageItems.push(safeTotal);
+  }
+
+  return (
+    <div className="flex flex-col sm:flex-row justify-between items-center gap-4 bg-white rounded-2xl border border-gray-100 p-4 sm:p-5 shadow-sm">
+      <p className="text-sm font-medium text-gray-500 whitespace-nowrap">
+        عرض <span className="text-gray-800 font-semibold">{(currentPage - 1) * 10 + 1}</span> إلى{' '}
+        <span className="text-gray-800 font-semibold">{Math.min(currentPage * 10, safeTotal * 10)}</span> من{' '}
+        <span className="text-gray-900 font-bold">{safeTotal * 10}</span> نتيجة
+      </p>
+      <nav className="flex flex-wrap items-center justify-center gap-1.5">
         <button
-          key={page}
-          className={`w-9 h-9 flex items-center justify-center text-sm rounded-xl font-semibold border transition-all ${
-            page === currentPage
-              ? 'bg-teal-900 text-white border-teal-900 shadow-sm'
-              : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
+          className={`px-3 py-2 text-sm rounded-xl border border-gray-200 bg-white text-gray-700 font-medium hover:bg-gray-50 transition-all whitespace-nowrap ${
+            currentPage <= 1 ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'
           }`}
           onClick={(e) => {
             e.preventDefault();
-            setPage(page);
+            if (currentPage > 1) setPage(currentPage - 1);
           }}
+          disabled={currentPage <= 1}
         >
-          {page}
+          السابق
         </button>
-      ))}
-      <button
-        className={`px-3 py-2 text-sm rounded-xl border border-gray-200 bg-white text-gray-700 font-medium hover:bg-gray-50 transition-all ${
-          currentPage === totalPages ? 'opacity-40 cursor-not-allowed' : ''
-        }`}
-        onClick={(e) => {
-          e.preventDefault();
-          if (currentPage < totalPages) setPage(currentPage + 1);
-        }}
-        disabled={currentPage === totalPages}
-      >
-        التالي
-      </button>
-    </nav>
-  </div>
-);
+        {pageItems.map((item) =>
+          typeof item === 'string' ? (
+            <span
+              key={item}
+              className="w-8 h-9 flex items-center justify-center text-sm text-gray-400 select-none"
+            >
+              ...
+            </span>
+          ) : (
+            <button
+              key={item}
+              className={`min-w-[36px] h-9 px-2.5 flex items-center justify-center text-sm rounded-xl font-semibold border transition-all cursor-pointer tabular-nums ${
+                item === currentPage
+                  ? 'bg-teal-900 text-white border-teal-900 shadow-sm'
+                  : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
+              }`}
+              onClick={(e) => {
+                e.preventDefault();
+                setPage(item);
+              }}
+            >
+              {item}
+            </button>
+          )
+        )}
+        <button
+          className={`px-3 py-2 text-sm rounded-xl border border-gray-200 bg-white text-gray-700 font-medium hover:bg-gray-50 transition-all whitespace-nowrap ${
+            currentPage >= safeTotal ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'
+          }`}
+          onClick={(e) => {
+            e.preventDefault();
+            if (currentPage < safeTotal) setPage(currentPage + 1);
+          }}
+          disabled={currentPage >= safeTotal}
+        >
+          التالي
+        </button>
+      </nav>
+    </div>
+  );
+};
 
 const Modal = ({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) => {
   if (!isOpen) return null;
@@ -2171,7 +2201,7 @@ export default function Home({ hasPermission, canAdd, canEdit }: any) {
   const [showPermissionModal, setShowPermissionModal] = useState(!hasPermission);
   const [data, setData] = useState<TableRow[]>([]);
   const [loading, setLoading] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
+  const { page: currentPage, setPage: setCurrentPage } = useUrlPage(1);
   const [totalPages, setTotalPages] = useState(1);
   const [stats, setStats] = useState({ total: 0, arrived: 0, pending: 0 });
   const [filters, setFilters] = useState({
@@ -2464,8 +2494,8 @@ const exportToExcel = async () => {
           <title>قائمة الوصول</title>
           
         </Head>
-        <div className="max-w-7xl mx-auto">
-          <main className="p-6 md:p-8">
+        <div className="w-full">
+          <main className="p-4 sm:p-6">
             {hasPermission ? (
               <>
                 <div className="flex justify-between items-center mb-6 flex-wrap gap-4">

@@ -3,12 +3,13 @@ import Layout from 'example/containers/Layout';
 import Head from 'next/head';
 import Image from 'next/image';
 import { useState, useEffect } from 'react';
+import { useUrlPage, getPaginationWindow } from 'lib/useUrlPagination';
 import Style from "styles/Home.module.css"
 
 const MainContent = () => {
   const [activeTab, setActiveTab] = useState('طلبات الاستقدام');
   const [data, setData] = useState([]);
-  const [page, setPage] = useState(1);
+  const { page, setPage, isUrlReady } = useUrlPage(1);
   const [totalResults, setTotalResults] = useState(0);
   const [pageSize, setPageSize] = useState(10);
   const [filters, setFilters] = useState({
@@ -50,8 +51,9 @@ const MainContent = () => {
   };
 
   useEffect(() => {
+    if (!isUrlReady) return;
     fetchData();
-  }, [page, filters, activeTab]);
+  }, [page, filters, activeTab, isUrlReady]);
 
   const handleFilterChange = (key, value) => {
     setFilters((prev) => ({ ...prev, [key]: value }));
@@ -207,19 +209,23 @@ const MainContent = () => {
             >
               السابق
             </a>
-            {Array.from({ length: Math.ceil(totalResults / pageSize) }, (_, i) => i + 1).map((pageNum) => (
-              <a
-                key={pageNum}
-                href="#"
-                className={`px-2 py-0.5 border rounded text-md ${pageNum === page ? 'border-primary bg-teal-900 text-white' : 'border-border bg-row-background text-black'}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  setPage(pageNum);
-                }}
-              >
-                {pageNum}
-              </a>
-            ))}
+            {getPaginationWindow(page, Math.ceil(totalResults / pageSize)).map((item) =>
+              typeof item === 'string' ? (
+                <span key={item} className="px-2 py-0.5 text-gray-400 select-none">...</span>
+              ) : (
+                <a
+                  key={item}
+                  href="#"
+                  className={`px-2.5 py-0.5 border rounded text-md tabular-nums ${item === page ? 'border-primary bg-teal-900 text-white' : 'border-border bg-row-background text-black'}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setPage(item);
+                  }}
+                >
+                  {item}
+                </a>
+              )
+            )}
             <a
               href="#"
               className={`px-2 py-0.5 border border-border rounded bg-row-background text-black text-md ${page === Math.ceil(totalResults / pageSize) ? 'opacity-50 cursor-not-allowed' : ''}`}
