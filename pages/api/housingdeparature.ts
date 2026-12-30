@@ -1393,6 +1393,23 @@ export default async function handler(
           if (newClient && oldClientId) {
             const trialPeriodDescription = tsd.trialPeriodDays ? `${tsd.trialPeriodDays} يوم` : 'فترة تجربة';
 
+            // جلب تاريخ دخول المملكة الفعلي من طلب الاستقدام (arrivallist.KingdomentryDate) بدلاً من تاريخ مغادرة السكن
+            const existingTransfer = await prisma.transferSponsorShips.findFirst({
+              where: { HomeMaidId: Number(actualHomeMaidId) },
+            });
+            const latestArrival = await prisma.arrivallist.findFirst({
+              where: {
+                Order: { HomemaidId: Number(actualHomeMaidId) },
+                KingdomentryDate: { not: null },
+              },
+              orderBy: { id: 'desc' },
+              select: { KingdomentryDate: true },
+            });
+            const resolvedKingdomEntryDate =
+              latestArrival?.KingdomentryDate ||
+              existingTransfer?.EntryDate ||
+              (req.body.deparatureHousingDate ? new Date(req.body.deparatureHousingDate) : new Date());
+
             const transferPayload: any = {
               HomeMaidId: Number(actualHomeMaidId),
               NewClientId: newClient.id,
@@ -1406,7 +1423,7 @@ export default async function handler(
               ExperimentDuration: trialPeriodDescription,
               ExperimentStart: tsd.trialStartDate ? new Date(tsd.trialStartDate) : null,
               ExperimentEnd: tsd.trialEndDate ? new Date(tsd.trialEndDate) : null,
-              EntryDate: req.body.deparatureHousingDate ? new Date(req.body.deparatureHousingDate) : new Date(),
+              EntryDate: resolvedKingdomEntryDate,
               NationalID: (workerWithRelations?.externalHomedmaid as any)?.nationalId || (workerWithRelations?.Order as any)?.NationalId || null,
               Notes: tsd.notes || null,
               file: null,
@@ -1419,10 +1436,6 @@ export default async function handler(
             };
 
             try {
-              const existingTransfer = await prisma.transferSponsorShips.findFirst({
-                where: { HomeMaidId: Number(actualHomeMaidId) },
-              });
-
               if (existingTransfer) {
                 await prisma.transferSponsorShips.update({
                   where: { id: existingTransfer.id },
