@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import prisma from '../../../../lib/prisma';
+import { triggerOfficeFeeRefundForDeportation } from '../../../../lib/officeFeeAccrual';
 import { jwtDecode } from 'jwt-decode';
 
 const getUserFromReq = (req: NextApiRequest) => {
@@ -232,9 +233,26 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         }
       });
 
+      // احتساب مرتجع المكتب الخارجي تلقائياً عند ترحيل الهاربة إذا كان تاريخ بلاغ الهروب ضمن فترة الضمان (90 يوماً)
+      let officeRefundResult: any = null;
+      if (escape.escapeDate) {
+        officeRefundResult = await triggerOfficeFeeRefundForDeportation({
+          homeMaidId: escape.homeMaidId,
+          orderId: targetOrderId,
+          referenceDate: escape.escapeDate,
+          source: 'escape_deportation',
+          attachmentUrl: dd.externalTicketFile || (escape as any).reportFile || null,
+          userId: userInfo.userId,
+          changedByName: userInfo.username,
+        });
+      }
+
       return res.status(200).json({
         success: true,
-        message: 'تم تسجيل الترحيل المباشر وتحديث بيانات الرحلة بنجاح',
+        message: officeRefundResult?.message
+          ? `تم تسجيل الترحيل المباشر بنجاح — ${officeRefundResult.message}`
+          : 'تم تسجيل الترحيل المباشر وتحديث بيانات الرحلة بنجاح',
+        officeRefundResult,
       });
     }
 

@@ -744,3 +744,350 @@ export async function handleOfficeFeeStageReverted(params: {
     return { deletedCount: 0, postedCount: 0 };
   }
 }
+
+export interface OfficeFeeRefundResult {
+  created: boolean;
+  reason:
+    | 'created'
+    | 'already_exists'
+    | 'outside_warranty'
+    | 'no_kingdom_entry_date'
+    | 'no_original_accrual'
+    | 'no_order_or_office'
+    | 'error';
+  message: string;
+  refundId?: number;
+  amountUsd?: number;
+  amountSar?: number;
+  daysSinceEntry?: number;
+  direction?: 'debit' | 'credit';
+}
+
+const DEPORTATION_REFUND_MILESTONE_ID = 'deportation_refund';
+const WARRANTY_DAYS_LIMIT = 90;
+
+function diffDaysRiyadh(fromDate: Date | string, toDate: Date | string): number | null {
+  const fromStr = toRiyadhDateStr(fromDate);
+  const toStr = toRiyadhDateStr(toDate);
+  if (!fromStr || !toStr) return null;
+  const fromUtc = Date.parse(`${fromStr}T00:00:00Z`);
+  const toUtc = Date.parse(`${toStr}T00:00:00Z`);
+  if (Number.isNaN(fromUtc) || Number.isNaN(toUtc)) return null;
+  return Math.floor((toUtc - fromUtc) / (1000 * 60 * 60 * 24));
+}
+
+/**
+ * ينشئ قيد مرتجع عكسي لرسوم المكتب الخارجي عند ترحيل العاملة خلال فترة الضمان (90 يوماً):
+ * - في ترحيل السكن: يُقاس على تاريخ إشعار المكتب الخارجي (officeNotificationDate).
+ * - في ترحيل الهاربات: يُقاس على تاريخ بلاغ الهروب (escapeDate).
+ * يعكس إجمالي الاستحقاق الفعلي المسجّل للطلب في foreignOfficeFinancial فقط
+ * (العاملات القديمات بدون استحقاق مسجّل لا يُنشأ لهن قيد ويُرجع تنبيه لطيف).
+ */
+export async function triggerOfficeFeeRefundForDeportation(input: {
+  homeMaidId?: number | null;
+  orderId?: number | null;
+  referenceDate: Date | string;
+  source: 'housing_deportation' | 'escape_deportation';
+  attachmentUrl?: string | null;
+  userId?: number | null;
+  changedByName?: string | null;
+}): Promise<OfficeFeeRefundResult> {
+  try {
+    let order: any = null;
+    if (input.orderId) {
+      order = await prisma.neworder.findUnique({
+        where: { id: Number(input.orderId) },
+        include: {
+          client: { select: { id: true, fullname: true } },
+          HomeMaid: {
+            select: {
+              id: true,
+              Name: true,
+              Passportnumber: true,
+              officeName: true,
+              office: { select: { id: true, office: true } },
+            },
+          },
+          arrivals: {
+            select: {
+              InternalmusanedContract: true,
+              DateOfApplication: true,
+              KingdomentryDate: true,
+            },
+            orderBy: { id: 'desc' },
+            take: 1,
+          },
+        },
+      });
+    } else if (input.homeMaidId) {
+      order = await prisma.neworder.findFirst({
+        where: {
+          HomemaidId: Number(input.homeMaidId),
+          bookingstatus: { notIn: ['cancelled', 'rejected'] },
+        },
+        orderBy: { id: 'desc' },
+        include: {
+          client: { select: { id: true, fullname: true } },
+          HomeMaid: {
+            select: {
+              id: true,
+              Name: true,
+              Passportnumber: true,
+              officeName: true,
+              office: { select: { id: true, office: true } },
+            },
+          },
+          arrivals: {
+            select: {
+              InternalmusanedContract: true,
+              DateOfApplication: true,
+              KingdomentryDate: true,
+            },
+            orderBy: { id: 'desc' },
+            take: 1,
+          },
+        },
+      });
+    }
+
+    if (!order || !order.HomeMaid) {
+      return {
+        created: false,
+        reason: 'no_order_or_office',
+        message: 'لا يوجد طلب استقدام مرتبط بهذه العاملة لاحتساب مرتجع المكتب الخارجي.',
+      };
+    }
+
+    const orderId = Number(order.id);
+    const arrival = order.arrivals?.[0] || null;
+    const kingdomEntryDate = arrival?.KingdomentryDate || null;
+
+    if (!kingdomEntryDate) {
+      return {
+        created: false,
+        reason: 'no_kingdom_entry_date',
+        message: 'لا يوجد تاريخ دخول للمملكة مسجّل لهذا الطلب، تعذّر التحقق من فترة الضمان (90 يوماً).',
+      };
+    }
+
+    const daysSinceEntry = diffDaysRiyadh(kingdomEntryDate, input.referenceDate);
+    if (daysSinceEntry === null) {
+      return {
+        created: false,
+        reason: 'no_kingdom_entry_date',
+        message: 'تاريخ الإشعار أو تاريخ دخول المملكة غير صالح للتحقق من الضمان.',
+      };
+    }
+
+    const refLabel =
+      input.source === 'escape_deportation' ? 'تاريخ بلاغ الهروب' : 'تاريخ إشعار المكتب الخارجي';
+
+    if (daysSinceEntry > WARRANTY_DAYS_LIMIT) {
+      return {
+        created: false,
+        reason: 'outside_warranty',
+        daysSinceEntry,
+        message: `تنبيه: حسب ${refLabel} (${toRiyadhDateStr(input.referenceDate)})، مضى ${daysSinceEntry} يوماً على دخول المملكة وتُعتبر العاملة خارج فترة الضمان (${WARRANTY_DAYS_LIMIT} يوماً) — لم يتم إنشاء قيد مرتجع للمكتب الخارجي.`,
+      };
+    }
+
+    // حماية ضد التكرار: لا يُنشأ قيد مرتجع مرتين لنفس الطلب
+    const existingRefund: any[] = await (prisma as any).$queryRawUnsafe(
+      'SELECT id, credit, debit FROM foreignOfficeFinancial WHERE orderId = ? AND milestoneId = ? LIMIT 1',
+      orderId,
+      DEPORTATION_REFUND_MILESTONE_ID
+    );
+    if (existingRefund?.length > 0) {
+      const existingAmt = Math.max(
+        Number(existingRefund[0].debit || 0),
+        Number(existingRefund[0].credit || 0)
+      );
+      return {
+        created: false,
+        reason: 'already_exists',
+        refundId: Number(existingRefund[0].id),
+        amountUsd: existingAmt,
+        amountSar: convertUsdToSar(existingAmt),
+        daysSinceEntry,
+        message: 'قيد مرتجع المكتب الخارجي لهذا الطلب مسجّل مسبقاً في النظام.',
+      };
+    }
+
+    // جمع إجمالي استحقاقات المكتب الخارجي المسجّلة فعلياً لهذا الطلب
+    const sumRows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT
+         COALESCE(SUM(credit), 0) AS totalCredit,
+         COALESCE(SUM(debit), 0) AS totalDebit,
+         MAX(officeId) AS officeId
+       FROM foreignOfficeFinancial
+       WHERE orderId = ? AND (milestoneId IS NULL OR milestoneId <> ?)`,
+      orderId,
+      DEPORTATION_REFUND_MILESTONE_ID
+    );
+
+    const totalCredit = Number(sumRows?.[0]?.totalCredit || 0);
+    const totalDebit = Number(sumRows?.[0]?.totalDebit || 0);
+    const netUsd = Number(Math.abs(totalCredit - totalDebit).toFixed(2));
+
+    if (netUsd <= 0) {
+      return {
+        created: false,
+        reason: 'no_original_accrual',
+        daysSinceEntry,
+        message:
+          'تنبيه لطيف: العاملة ضمن فترة الضمان، ولكن لم يتم إنشاء قيد مرتجع للمكتب الخارجي لعدم وجود رسوم مكتب مسجّلة مسبقاً لهذا الطلب (عاملة سابقة قبل نظام الرسوم).',
+      };
+    }
+
+    let officeId: number | null = sumRows?.[0]?.officeId
+      ? Number(sumRows[0].officeId)
+      : order.HomeMaid.office?.id || null;
+    let officeName: string = order.HomeMaid.office?.office || order.HomeMaid.officeName || '';
+    if (!officeId && officeName) {
+      const fo = await prisma.offices.findFirst({
+        where: { office: officeName },
+        select: { id: true, office: true },
+      });
+      if (fo) {
+        officeId = fo.id;
+        officeName = fo.office || officeName;
+      }
+    }
+    if (!officeId) {
+      return {
+        created: false,
+        reason: 'no_order_or_office',
+        message: 'تعذّر تحديد المكتب الخارجي للطلب لإنشاء قيد المرتجع.',
+      };
+    }
+
+    // عكس القيد الأصلي تماماً:
+    // إذا كان الأصل دائن للمكتب (credit > debit) -> المرتجع مدين على المكتب (debit)
+    // إذا كان الأصل مدين على المكتب (debit > credit) -> المرتجع دائن للمكتب (credit)
+    const isReversalDebit = totalCredit >= totalDebit;
+    const debitAmount = isReversalDebit ? netUsd : 0;
+    const creditAmount = isReversalDebit ? 0 : netUsd;
+    const sarAmount = convertUsdToSar(netUsd);
+
+    const clientName = order.client?.fullname || order.ClientName || '';
+    const contractNumber = arrival?.InternalmusanedContract || `ORD-${orderId}`;
+    const contractDate = arrival?.DateOfApplication
+      ? new Date(arrival.DateOfApplication)
+      : order.createdAt
+        ? new Date(order.createdAt)
+        : new Date();
+    const maidName = order.HomeMaid.Name || '';
+    const maidPassport = order.HomeMaid.Passportnumber || '';
+    const refDateStr = toRiyadhDateStr(input.referenceDate);
+    const entryDateStr = toRiyadhDateStr(kingdomEntryDate);
+
+    const sourceAr =
+      input.source === 'escape_deportation' ? 'ترحيل هاربة خلال الضمان' : 'ترحيل خلال الضمان';
+    const description = `مرتجع رسوم مكتب خارجي (${sourceAr}) - ${refLabel}: ${refDateStr} (${daysSinceEntry} يوم من دخول المملكة ${entryDateStr})`;
+
+    await (prisma as any).$executeRawUnsafe(
+      `INSERT INTO foreignOfficeFinancial
+        (date, clientName, contractNumber, maidName, maidPassport, contractDate, payment, description, credit, debit, balance, invoice, officeId, orderId, milestoneId, stageField, isJournalPosted, createdAt, updatedAt)
+       VALUES
+        (NOW(3), ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 0, NOW(3), NOW(3))`,
+      clientName || null,
+      contractNumber || null,
+      maidName || null,
+      maidPassport || null,
+      contractDate,
+      `مرتجع ترحيل (ضمان 90 يوم)`,
+      description,
+      creditAmount,
+      debitAmount,
+      input.attachmentUrl || null,
+      officeId,
+      orderId,
+      DEPORTATION_REFUND_MILESTONE_ID,
+      input.source
+    );
+
+    const lastInserted: any[] = await (prisma as any).$queryRawUnsafe(
+      'SELECT LAST_INSERT_ID() AS id'
+    );
+    const insertedId = Number(lastInserted?.[0]?.id || 0);
+
+    await recalculateOfficeBalances(officeId);
+
+    try {
+      await (prisma as any).accountSystemLogs.create({
+        data: {
+          action: `إثبات مرتجع رسوم مكتب خارجي تلقائياً (${sourceAr}) - ${officeName}`,
+          actionType: 'foreign_office_fee_refund',
+          actionStatus: 'success',
+          actionAmount: sarAmount,
+          actionClientId: order.client?.id || null,
+          actionUserId: input.userId ? Number(input.userId) : null,
+          actionNotes: `طلب #${orderId} - عقد ${contractNumber} - العاملة: ${maidName} - ${refLabel}: ${refDateStr} (${daysSinceEntry} يوم) - المبلغ العكسي: $${netUsd} (${sarAmount} ر.س)`,
+        },
+      });
+    } catch (logErr) {
+      console.warn('AccountSystemLogs warning in officeFeeRefund:', logErr);
+    }
+
+    try {
+      const directionLabel = isReversalDebit
+        ? 'مرتجع لنا على المكتب (مدين — عكس دائن الاستقدام)'
+        : 'مرتجع للمكتب (دائن — عكس مدين الوكالة)';
+      const plainMsg = `تم تسجيل قيد مرتجع رسوم مكتب خارجي تلقائياً (${sourceAr}) بقيمة $${netUsd} (${sarAmount.toLocaleString('en-US', { maximumFractionDigits: 2 })} ر.س) للطلب #${orderId} (${contractNumber}) — ${officeName} (${daysSinceEntry} يوم من دخول المملكة)، وهو بانتظار المراجعة والترحيل العكسي إلى دفترة.`;
+      const messageHtml = `
+        <div style="background-color: #fff7ed; border: 1px solid #fed7aa; border-right: 4px solid #c2410c; border-radius: 8px; padding: 14px 16px; line-height: 1.9; font-size: 14px; color: #1e293b;">
+          <div style="margin-bottom: 6px;">
+            تم تسجيل <strong>قيد مرتجع رسوم مكتب خارجي (${sourceAr})</strong> تلقائياً للطلب <strong dir="ltr" style="color: #c2410c;">#${orderId}</strong> (<strong dir="ltr">${contractNumber}</strong>)
+          </div>
+          <div style="margin-bottom: 6px;">
+            المبلغ العكسي: <strong dir="ltr" style="color: #c2410c;">$${netUsd.toLocaleString('en-US', { maximumFractionDigits: 2 })}</strong> (<strong>${sarAmount.toLocaleString('en-US', { maximumFractionDigits: 2 })} ر.س</strong>) — ${directionLabel}
+          </div>
+          <div style="border-top: 1px dashed #fdba74; margin: 10px 0;"></div>
+          <div>
+            يرجى مراجعة القيد العكسي وترحيله إلى دفترة من تبويب <strong>رسوم المكاتب الخارجية</strong> في صفحة المراجعة المحاسبية.
+          </div>
+        </div>
+      `;
+      await notifyAccountingReviewers({
+        title: `قيد مرتجع مكتب خارجي (${sourceAr}) بانتظار الترحيل لدفترة`,
+        subject: `مرتجع مكتب خارجي: ${officeName} - طلب #${orderId} (عقد ${contractNumber})`,
+        message: plainMsg,
+        messageHtml,
+        accentColor: '#c2410c',
+        rows: [
+          { label: 'رقم الطلب / العقد', value: `#${orderId} • ${contractNumber}` },
+          { label: 'العميل', value: clientName || 'غير محدد' },
+          { label: 'العاملة', value: maidName || 'غير محدد' },
+          { label: 'المكتب الخارجي', value: officeName || 'غير محدد' },
+          { label: 'تاريخ دخول المملكة', value: entryDateStr },
+          { label: refLabel, value: `${refDateStr} (${daysSinceEntry} يوم)` },
+          {
+            label: 'المبلغ العكسي',
+            value: `$${netUsd.toLocaleString('en-US', { maximumFractionDigits: 2 })} (${sarAmount.toLocaleString('en-US', { maximumFractionDigits: 2 })} ر.س)`,
+          },
+          ...(input.changedByName ? [{ label: 'الموظف', value: input.changedByName }] : []),
+        ],
+      });
+    } catch (notifErr) {
+      console.warn('notifyAccountingReviewers warning in officeFeeRefund:', notifErr);
+    }
+
+    return {
+      created: true,
+      reason: 'created',
+      refundId: insertedId,
+      amountUsd: netUsd,
+      amountSar: sarAmount,
+      daysSinceEntry,
+      direction: isReversalDebit ? 'debit' : 'credit',
+      message: `تم إنشاء قيد مرتجع المكتب الخارجي تلقائياً بقيمة $${netUsd} (${sarAmount.toLocaleString('en-US', { maximumFractionDigits: 2 })} ر.س) وإرساله للمراجعة المحاسبية.`,
+    };
+  } catch (error: any) {
+    console.error('Error in triggerOfficeFeeRefundForDeportation:', error);
+    return {
+      created: false,
+      reason: 'error',
+      message: error?.message || 'تعذّر إنشاء قيد مرتجع المكتب الخارجي',
+    };
+  }
+}

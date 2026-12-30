@@ -1022,6 +1022,8 @@ useEffect(()=>{
     externalArrivalCityDate: '',
     externalArrivalCityTime: '18:00',
     externalTicketFile: '',
+    officeNotificationDate: '',
+    officeNotificationFile: '',
     externalReason: 'انتهاء العقد',
     deliveryOfficer: '',
     notes: '',
@@ -1030,6 +1032,9 @@ useEffect(()=>{
   const [isExtractingTicket, setIsExtractingTicket] = useState(false);
   const [ticketFileName, setTicketFileName] = useState('');
   const [ticketUploadError, setTicketUploadError] = useState('');
+  const [isUploadingOfficeNotif, setIsUploadingOfficeNotif] = useState(false);
+  const [officeNotifFileName, setOfficeNotifFileName] = useState('');
+  const [officeNotifUploadError, setOfficeNotifUploadError] = useState('');
   const [deliveryOfficers, setDeliveryOfficers] = useState<Array<{ value: string; label: string }>>([]);
   const [loadingDeliveryOfficers, setLoadingDeliveryOfficers] = useState(false);
   const [isSubmittingDeparture, setIsSubmittingDeparture] = useState(false);
@@ -2611,6 +2616,8 @@ const fetchDepartedHousedforExporting = async () => {
       externalArrivalCityDate: todayStr,
       externalArrivalCityTime: '18:00',
       externalTicketFile: '',
+      officeNotificationDate: '',
+      officeNotificationFile: '',
       externalReason: initialReason,
       deliveryOfficer: '',
       notes: '',
@@ -2618,8 +2625,73 @@ const fetchDepartedHousedforExporting = async () => {
 
     setTicketFileName('');
     setTicketUploadError('');
+    setOfficeNotifFileName('');
+    setOfficeNotifUploadError('');
     openModal('workerDeparture');
     fetchDeliveryOfficers();
+  };
+
+  // رفع مرفق إثبات إشعار المكتب الخارجي (إلزامي عند إرفاق تذكرة الترحيل)
+  const handleOfficeNotificationUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    const allowed = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+    if (!allowed.includes(file.type)) {
+      setOfficeNotifUploadError('نوع الملف غير مدعوم (PDF، JPEG، PNG، WEBP فقط)');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setOfficeNotifUploadError('حجم الملف كبير جداً (الحد الأقصى 10 ميغابايت)');
+      return;
+    }
+
+    try {
+      setIsUploadingOfficeNotif(true);
+      setOfficeNotifUploadError('');
+      setOfficeNotifFileName(file.name);
+
+      let uploadedUrl = '';
+      try {
+        const presignRes = await fetch(`/api/upload-presigned-url/officeNotificationProof`);
+        if (presignRes.ok) {
+          const { url, filePath } = await presignRes.json();
+          const putRes = await fetch(url, {
+            method: 'PUT',
+            body: file,
+            headers: { 'x-amz-acl': 'public-read', 'Content-Type': file.type },
+          });
+          if (putRes.ok) uploadedUrl = filePath;
+        }
+      } catch {
+        // fallback
+      }
+
+      if (!uploadedUrl) {
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result as string);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+        const res = await axios.post('/api/housing/upload-worker-photo', {
+          file: base64,
+          filename: file.name,
+          contentType: file.type || 'application/octet-stream',
+        });
+        uploadedUrl = res.data?.url || res.data?.filePath || '';
+      }
+
+      if (uploadedUrl) {
+        setDeportationForm((prev) => ({ ...prev, officeNotificationFile: uploadedUrl }));
+      } else {
+        setOfficeNotifUploadError('تعذّر رفع الملف، يرجى المحاولة مرة أخرى');
+      }
+    } catch {
+      setOfficeNotifUploadError('حدث خطأ أثناء رفع مرفق إشعار المكتب');
+    } finally {
+      setIsUploadingOfficeNotif(false);
+    }
   };
 
   // Upload Ticket File + OCR extraction
@@ -3113,6 +3185,16 @@ const fetchDepartedHousedforExporting = async () => {
         showNotification('يرجى إرفاق ملف تذكرة السفر', 'error');
         return;
       }
+      if (deportationForm.externalTicketFile) {
+        if (!deportationForm.officeNotificationDate) {
+          showNotification('يرجى تحديد تاريخ إشعار المكتب الخارجي (إلزامي عند إرفاق تذكرة الترحيل)', 'error');
+          return;
+        }
+        if (!deportationForm.officeNotificationFile) {
+          showNotification('يرجى إرفاق ملف إثبات إشعار المكتب الخارجي (إلزامي عند إرفاق تذكرة الترحيل)', 'error');
+          return;
+        }
+      }
       if (!deportationForm.externaldeparatureCity.trim()) {
         showNotification('يرجى اختيار مدينة المغادرة', 'error');
         return;
@@ -3184,7 +3266,13 @@ const fetchDepartedHousedforExporting = async () => {
       };
 
       const res = await axios.put('/api/housingdeparature', payload);
-      showNotification(res.data?.message || 'تم تسجيل المغادرة بنجاح');
+      const refundInfo = res.data?.officeRefundResult;
+      const baseMsg = res.data?.message || 'تم تسجيل المغادرة بنجاح';
+      if (refundInfo?.message) {
+        showNotification(`${baseMsg} — ${refundInfo.message}`, refundInfo.created ? 'success' : 'error');
+      } else {
+        showNotification(baseMsg);
+      }
       closeModal('workerDeparture');
       fetchWorkers();
       fetchLocations();
@@ -11792,6 +11880,125 @@ const confirmDeleteNote = async () => {
                               </a>
                             </div>
                           )}
+                        </div>
+
+                        {/* إشعار المكتب الخارجي (إلزامي عند إرفاق تذكرة الترحيل — لحساب مرتجع الضمان 90 يوماً) */}
+                        <div className="bg-amber-50/50 border border-amber-200 rounded-xl p-4 space-y-3">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-xs font-bold text-amber-900">
+                              إشعار المكتب الخارجي (إلزامي مع تذكرة الترحيل)
+                            </span>
+                            <span className="text-[11px] bg-amber-100 text-amber-800 font-semibold px-2 py-0.5 rounded">
+                              يُعتمد لحساب مرتجع الضمان (90 يوماً)
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-xs font-bold text-gray-700 mb-1">
+                                تاريخ إشعار المكتب الخارجي{' '}
+                                {deportationForm.externalTicketFile && <span className="text-red-500">*</span>}
+                              </label>
+                              <input
+                                type="date"
+                                value={deportationForm.officeNotificationDate}
+                                onChange={(e) =>
+                                  setDeportationForm({
+                                    ...deportationForm,
+                                    officeNotificationDate: e.target.value,
+                                  })
+                                }
+                                className="w-full bg-white border border-gray-300 rounded-lg py-2 px-3 text-sm text-right focus:ring-2 focus:ring-teal-600 outline-none"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-gray-700 mb-1">
+                                مرفق إثبات إشعار المكتب{' '}
+                                {deportationForm.externalTicketFile && <span className="text-red-500">*</span>}
+                              </label>
+                              <input
+                                type="file"
+                                id="deportation-office-notif-file"
+                                accept=".pdf,image/jpeg,image/png,image/webp"
+                                onChange={handleOfficeNotificationUpload}
+                                disabled={isUploadingOfficeNotif}
+                                className="hidden"
+                              />
+                              <div className="flex items-center gap-2">
+                                <label
+                                  htmlFor="deportation-office-notif-file"
+                                  className="flex-1 h-10 px-3 rounded-lg border border-dashed border-amber-400 bg-white hover:bg-amber-50/70 text-xs font-bold text-amber-900 flex items-center justify-center gap-1.5 cursor-pointer transition-colors truncate"
+                                >
+                                  <Upload className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="truncate">
+                                    {isUploadingOfficeNotif
+                                      ? 'جاري الرفع...'
+                                      : officeNotifFileName ||
+                                        (deportationForm.officeNotificationFile
+                                          ? 'تم إرفاق الإثبات (تغيير)'
+                                          : 'رفع إثبات الإشعار (PDF / صورة)')}
+                                  </span>
+                                </label>
+                                {deportationForm.officeNotificationFile && !isUploadingOfficeNotif && (
+                                  <a
+                                    href={deportationForm.officeNotificationFile}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="h-10 px-3 rounded-lg border border-teal-300 bg-white text-teal-800 text-xs font-bold flex items-center justify-center hover:bg-teal-50 shrink-0"
+                                  >
+                                    معاينة
+                                  </a>
+                                )}
+                              </div>
+                              {officeNotifUploadError && (
+                                <p className="text-[11px] text-red-600 font-medium mt-1">
+                                  {officeNotifUploadError}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* فحص حي لفترة الضمان (90 يوماً) حسب تاريخ إشعار المكتب الخارجي */}
+                          {deportationForm.officeNotificationDate &&
+                            (() => {
+                              const entryRaw =
+                                (selectedDepartureWorker as any)?.Order?.NewOrder?.[0]?.arrivals?.[0]
+                                  ?.KingdomentryDate ||
+                                (selectedDepartureWorker as any)?.KingdomentryDate ||
+                                null;
+                              if (!entryRaw) {
+                                return (
+                                  <div className="p-2.5 rounded-lg bg-gray-100 border border-gray-200 text-xs text-gray-700 font-medium">
+                                    لا يوجد تاريخ دخول للمملكة مسجّل لهذه العاملة — لن يتم احتساب مرتجع مكتب خارجي تلقائياً.
+                                  </div>
+                                );
+                              }
+                              const entryDt = new Date(entryRaw);
+                              const notifDt = new Date(`${deportationForm.officeNotificationDate}T00:00:00`);
+                              if (isNaN(entryDt.getTime()) || isNaN(notifDt.getTime())) return null;
+                              const entryMidnight = new Date(
+                                entryDt.getFullYear(),
+                                entryDt.getMonth(),
+                                entryDt.getDate()
+                              );
+                              const diffDays = Math.floor(
+                                (notifDt.getTime() - entryMidnight.getTime()) / (1000 * 60 * 60 * 24)
+                              );
+                              const entryFormatted = entryMidnight.toISOString().slice(0, 10);
+                              if (diffDays <= 90) {
+                                return (
+                                  <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-bold">
+                                    ضمن فترة الضمان ({diffDays} يوماً من دخول المملكة {entryFormatted}) — سيتم إنشاء قيد مرتجع للمكتب الخارجي تلقائياً فور الحفظ.
+                                  </div>
+                                );
+                              }
+                              return (
+                                <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-bold">
+                                  تنبيه: مضى {diffDays} يوماً على دخول المملكة ({entryFormatted}) — تُعتبر العاملة خارج فترة الضمان (90 يوماً) حسب تاريخ الإشعار ولن يتم إنشاء قيد مرتجع للمكتب الخارجي.
+                                </div>
+                              );
+                            })()}
                         </div>
 
                         {/* Fields Grid */}

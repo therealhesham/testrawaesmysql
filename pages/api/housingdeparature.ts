@@ -4,6 +4,7 @@ import prisma from "./globalprisma";
 import { jwtDecode } from "jwt-decode";
 import { getPageTitleArabic } from "lib/pageTitleHelper";
 import { parseFlightDateTime, processDueScheduledDepartures } from "lib/housingDepartureHelper";
+import { triggerOfficeFeeRefundForDeportation } from "lib/officeFeeAccrual";
 
 // Helper function to get user info from cookies
 const getUserFromCookies = (req: NextApiRequest) => {
@@ -851,6 +852,23 @@ export default async function handler(
         finalReason = deparatureReason || 'الهروب من السكن';
       }
 
+      // التحقق الإلزامي: عند إرفاق تذكرة الترحيل يجب إدخال تاريخ إشعار المكتب الخارجي ومرفق إثبات الإشعار
+      if (deparatureType === 'deportation' && deportationData) {
+        const ddCheck = deportationData as any;
+        if (ddCheck?.externalTicketFile) {
+          if (!ddCheck.officeNotificationDate || !String(ddCheck.officeNotificationDate).trim()) {
+            return res.status(400).json({
+              error: 'يرجى تحديد تاريخ إشعار المكتب الخارجي (إلزامي عند إرفاق تذكرة الترحيل)',
+            });
+          }
+          if (!ddCheck.officeNotificationFile || !String(ddCheck.officeNotificationFile).trim()) {
+            return res.status(400).json({
+              error: 'يرجى إرفاق ملف إثبات إشعار المكتب الخارجي (إلزامي عند إرفاق تذكرة الترحيل)',
+            });
+          }
+        }
+      }
+
       // Check if scheduled deportation is in the future
       if (deparatureType === 'deportation' && deportationData) {
         const dd = deportationData as any;
@@ -965,9 +983,23 @@ export default async function handler(
             );
           }
 
+          // إنشاء قيد المرتجع العكسي للمكتب الخارجي فوراً عند وجود تذكرة + إشعار المكتب خلال فترة الضمان (90 يوماً)
+          let officeRefundResult: any = null;
+          if (actualHomeMaidId && dd.externalTicketFile && dd.officeNotificationDate) {
+            officeRefundResult = await triggerOfficeFeeRefundForDeportation({
+              homeMaidId: Number(actualHomeMaidId),
+              referenceDate: dd.officeNotificationDate,
+              source: 'housing_deportation',
+              attachmentUrl: dd.officeNotificationFile || dd.externalTicketFile || null,
+              userId: userInfo.userId,
+              changedByName: userInfo.username,
+            });
+          }
+
           return res.status(200).json({
             message: `تم جدولة مغادرة العاملة بنجاح (موعد الرحلة: ${dd.externaldeparatureTime || ''})، وستغادر السكن تلقائياً عند حلول موعد الرحلة.`,
             scheduled: true,
+            officeRefundResult,
           });
         }
       }
@@ -1225,6 +1257,7 @@ export default async function handler(
       }
 
       // ✈️ مسار ترحيل العاملة (المغادرة الخارجية)
+      let immediateOfficeRefundResult: any = null;
       if (deparatureType === 'deportation' && deportationData && actualHomeMaidId) {
         try {
           const dd = deportationData as any;
@@ -1289,6 +1322,19 @@ export default async function handler(
             where: { HomemaidId: actualHomeMaidId },
             data: { isHidden: true },
           });
+
+          // 4. إنشاء قيد المرتجع العكسي للمكتب الخارجي فوراً إذا وُجدت التذكرة وتاريخ الإشعار خلال فترة الضمان (90 يوماً)
+          if (dd.externalTicketFile && dd.officeNotificationDate) {
+            const refundUserInfo = getUserFromCookies(req);
+            immediateOfficeRefundResult = await triggerOfficeFeeRefundForDeportation({
+              homeMaidId: Number(actualHomeMaidId),
+              referenceDate: dd.officeNotificationDate,
+              source: 'housing_deportation',
+              attachmentUrl: dd.officeNotificationFile || dd.externalTicketFile || null,
+              userId: refundUserInfo.userId,
+              changedByName: refundUserInfo.username,
+            });
+          }
         } catch (deportErr) {
           console.error('Error linking deportation with arrivallist / homemaid:', deportErr);
         }
@@ -1553,7 +1599,10 @@ export default async function handler(
         );
       }
 
-      return res.status(200).json({ message: "تم تسجيل المغادرة بنجاح" });
+      return res.status(200).json({
+        message: "تم تسجيل المغادرة بنجاح",
+        ...(immediateOfficeRefundResult ? { officeRefundResult: immediateOfficeRefundResult } : {}),
+      });
     } catch (error) {
       console.error("Error updating data:", error);
       return res.status(500).json({ error: "Error updating data" });

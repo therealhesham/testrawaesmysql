@@ -755,11 +755,13 @@ export default function AccountingReviewPage() {
   };
 
   const openForeignOfficeFeeModal = (fee: any) => {
+    const isRefundFee = Boolean(fee.isRefund || fee.milestoneId === 'deportation_refund');
     setSelectedExpense({
       ...fee,
       isForeignOfficeFee: true,
-      expenseType: `رسوم مكتب خارجي - ${fee.officeName || ''}`,
+      expenseType: `${isRefundFee ? 'مرتجع رسوم مكتب خارجي' : 'رسوم مكتب خارجي'} - ${fee.officeName || ''}`,
       amount: fee.amountSar,
+      attachment: fee.invoice || fee.attachment || null,
     });
     const amtSar = Number(fee.amountSar || 0);
     const postingAccounts = accounts.filter((acc: any) => !acc.is_category && !acc.JournalAccount?.is_category);
@@ -3291,9 +3293,28 @@ export default function AccountingReviewPage() {
                               )}
                             </td>
                             <td className="p-4">
-                              <div className="font-bold text-gray-800">{f.clientName || '—'}</div>
-                              <div className="text-xs font-mono text-teal-700 mt-0.5">
-                                {f.contractNumber || (f.orderId ? `#${f.orderId}` : '—')}
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-bold text-gray-800">{f.clientName || '—'}</span>
+                                {(f.isRefund || f.milestoneId === 'deportation_refund') && (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-orange-100 text-orange-800 border border-orange-300">
+                                    مرتجع ترحيل (ضمان)
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                                <span className="text-xs font-mono text-teal-700">
+                                  {f.contractNumber || (f.orderId ? `#${f.orderId}` : '—')}
+                                </span>
+                                {f.invoice && (
+                                  <a
+                                    href={f.invoice}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-[11px] font-bold text-amber-800 hover:underline"
+                                  >
+                                    معاينة الإثبات
+                                  </a>
+                                )}
                               </div>
                             </td>
                             <td className="p-4 text-gray-700">{f.maidName || '—'}</td>

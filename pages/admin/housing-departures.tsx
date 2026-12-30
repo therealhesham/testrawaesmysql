@@ -2720,20 +2720,40 @@ export default function HousingDeparturesPage({
                       <span className="text-[10px] text-gray-500 block">مدينة / وجهة الوصول:</span>
                       <span className="text-gray-800">{selectedDetailWorker.deportationData.externalArrivalCity || 'غير محدد'}</span>
                     </div>
+                    {selectedDetailWorker.deportationData.officeNotificationDate && (
+                      <div>
+                        <span className="text-[10px] text-gray-500 block">تاريخ إشعار المكتب الخارجي:</span>
+                        <strong className="text-amber-900">{selectedDetailWorker.deportationData.officeNotificationDate}</strong>
+                      </div>
+                    )}
                   </div>
 
-                  {/* Flight Ticket Attachment */}
-                  {selectedDetailWorker.deportationData.externalTicketFile && (
-                    <div className="pt-1">
-                      <a
-                        href={selectedDetailWorker.deportationData.externalTicketFile}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-2 px-3 py-2 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg text-xs font-bold text-sky-800 transition-colors"
-                      >
-                        <Plane className="w-4 h-4 text-sky-700" />
-                        <span>معاينة تذكرة السفر المرفقة</span>
-                      </a>
+                  {/* Flight Ticket & Office Notification Attachments */}
+                  {(selectedDetailWorker.deportationData.externalTicketFile ||
+                    selectedDetailWorker.deportationData.officeNotificationFile) && (
+                    <div className="pt-1 flex flex-wrap items-center gap-2">
+                      {selectedDetailWorker.deportationData.externalTicketFile && (
+                        <a
+                          href={selectedDetailWorker.deportationData.externalTicketFile}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-2 px-3 py-2 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg text-xs font-bold text-sky-800 transition-colors"
+                        >
+                          <Plane className="w-4 h-4 text-sky-700" />
+                          <span>معاينة تذكرة السفر المرفقة</span>
+                        </a>
+                      )}
+                      {selectedDetailWorker.deportationData.officeNotificationFile && (
+                        <a
+                          href={selectedDetailWorker.deportationData.officeNotificationFile}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-2 px-3 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg text-xs font-bold text-amber-900 transition-colors"
+                        >
+                          <FileText className="w-4 h-4 text-amber-700" />
+                          <span>معاينة إثبات إشعار المكتب</span>
+                        </a>
+                      )}
                     </div>
                   )}
                 </div>
