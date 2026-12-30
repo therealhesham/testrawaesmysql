@@ -4,6 +4,7 @@ import {
   buildWorkerScopeWhere,
   isWorkerReservedFromOrders,
   normalizeWorkerDisplayOrder,
+  sortByDisplayOrderAsc,
 } from 'lib/workerDisplayOrder';
 
 /**
@@ -37,9 +38,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     const where = buildWorkerScopeWhere(gMode, cType);
-    const allInScope = await prisma.homemaid.findMany({
+    const rawAllInScope = await prisma.homemaid.findMany({
       where,
-      orderBy: [{ displayOrder: 'desc' }, { id: 'desc' }],
       select: {
         id: true,
         displayOrder: true,
@@ -47,6 +47,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         NewOrder: { select: { bookingstatus: true } },
       },
     });
+    const allInScope = sortByDisplayOrderAsc(rawAllInScope);
 
     const tier1 = allInScope.filter((r) => !isWorkerReservedFromOrders(r.NewOrder) && Boolean(r.isApproved));
     const tier2 = allInScope.filter((r) => !isWorkerReservedFromOrders(r.NewOrder) && !r.isApproved);
@@ -72,7 +73,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const total = combined.length;
       const updates: Array<{ id: number; displayOrder: number }> = [];
       for (let i = 0; i < total; i++) {
-        const nextOrder = total - i;
+        const nextOrder = i + 1;
         if (combined[i].displayOrder !== nextOrder) {
           updates.push({ id: combined[i].id, displayOrder: nextOrder });
         }
@@ -116,7 +117,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         const total = combined.length;
         const updates: Array<{ id: number; displayOrder: number }> = [];
         for (let i = 0; i < total; i++) {
-          const nextOrder = total - i;
+          const nextOrder = i + 1;
           if (combined[i].displayOrder !== nextOrder) {
             updates.push({ id: combined[i].id, displayOrder: nextOrder });
           }

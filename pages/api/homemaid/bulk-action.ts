@@ -5,6 +5,7 @@ import {
   buildWorkerScopeWhere,
   isWorkerReservedFromOrders,
   normalizeWorkerDisplayOrder,
+  sortByDisplayOrderAsc,
 } from 'lib/workerDisplayOrder';
 
 function getAuthToken(req: NextApiRequest): string | null {
@@ -123,9 +124,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const scopeContract: 'recruitment' | 'rental' = contractType === 'rental' ? 'rental' : 'recruitment';
       const scopeWhere = buildWorkerScopeWhere(scopeGender, scopeContract);
 
-      const rows = await prisma.homemaid.findMany({
+      const rawRows = await prisma.homemaid.findMany({
         where: scopeWhere,
-        orderBy: [{ displayOrder: 'desc' }, { id: 'desc' }],
         select: {
           id: true,
           displayOrder: true,
@@ -133,6 +133,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           NewOrder: { select: { bookingstatus: true } },
         },
       });
+      const rows = sortByDisplayOrderAsc(rawRows);
 
       const selectedSet = new Set(cleanIds);
       const tier1Selected: typeof rows = [];
@@ -161,7 +162,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const total = ordered.length;
       const updates: Array<{ id: number; displayOrder: number }> = [];
       for (let i = 0; i < total; i++) {
-        const nextOrder = total - i;
+        const nextOrder = i + 1;
         if (ordered[i].displayOrder !== nextOrder) {
           updates.push({ id: ordered[i].id, displayOrder: nextOrder });
         }

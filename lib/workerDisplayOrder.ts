@@ -48,10 +48,29 @@ export function isWorkerReservedFromOrders(orders?: Array<{ bookingstatus?: stri
 }
 
 /**
- * Normalizes `displayOrder` for all workers in `(genderMode, contractType)` into 3 strict tiers:
- *   Tier 1: Available & Approved (متوفرة للحجز) -> highest displayOrder -> Ranks 1..A
- *   Tier 2: Available & Unapproved (بانتظار الاعتماد) -> middle displayOrder -> Ranks A+1..A+U
- *   Tier 3: Reserved (المحجوزات) -> lowest displayOrder -> Ranks A+U+1..N
+ * ترتيب تصاعدي مطابق للموقع الخارجي:
+ * القيم الموجبة (1, 2, 3...) أولاً بالترتيب التصاعدي، وأي قيمة 0 أو فارغة بعدها مرتّبة بالأحدث (id desc).
+ */
+export function sortByDisplayOrderAsc<T extends { id: number; displayOrder?: number | null }>(
+  rows: T[]
+): T[] {
+  return [...rows].sort((a, b) => {
+    const ao = Number(a.displayOrder || 0);
+    const bo = Number(b.displayOrder || 0);
+    const aPos = ao > 0;
+    const bPos = bo > 0;
+    if (aPos && bPos && ao !== bo) return ao - bo;
+    if (aPos && !bPos) return -1;
+    if (!aPos && bPos) return 1;
+    return b.id - a.id;
+  });
+}
+
+/**
+ * Normalizes `displayOrder` for all workers in `(genderMode, contractType)` into 3 strict tiers (ASC 1..N):
+ *   Tier 1: Available & Approved (متوفرة للحجز) -> displayOrder 1..A (matches External Website ORDER BY displayOrder ASC)
+ *   Tier 2: Available & Unapproved (بانتظار الاعتماد) -> displayOrder A+1..A+U
+ *   Tier 3: Reserved (المحجوزات) -> displayOrder A+U+1..N
  *
  * If `newlyApprovedIds` is provided, those workers are placed at the NEXT FREE SLOT
  * at the end of Tier 1 (right after existing approved available workers) and Tier 2/3 shift cleanly.
@@ -62,9 +81,8 @@ export async function normalizeWorkerDisplayOrder(
   newlyApprovedIds: number[] = []
 ): Promise<{ tier1Count: number; totalCount: number }> {
   const where = buildWorkerScopeWhere(genderMode, contractType);
-  const rows = await prisma.homemaid.findMany({
+  const rawRows = await prisma.homemaid.findMany({
     where,
-    orderBy: [{ displayOrder: 'desc' }, { id: 'desc' }],
     select: {
       id: true,
       displayOrder: true,
@@ -72,6 +90,7 @@ export async function normalizeWorkerDisplayOrder(
       NewOrder: { select: { bookingstatus: true } },
     },
   });
+  const rows = sortByDisplayOrderAsc(rawRows);
 
   const newlyApprovedSet = new Set(newlyApprovedIds.map((n) => Number(n)));
 
@@ -105,7 +124,7 @@ export async function normalizeWorkerDisplayOrder(
   const total = ordered.length;
   const updates: Array<{ id: number; displayOrder: number }> = [];
   for (let i = 0; i < total; i++) {
-    const nextOrder = total - i; // DESC: index 0 has highest displayOrder (total), last has 1
+    const nextOrder = i + 1; // ASC: index 0 has displayOrder = 1 (matches External Website)
     if (ordered[i].displayOrder !== nextOrder) {
       updates.push({ id: ordered[i].id, displayOrder: nextOrder });
     }
