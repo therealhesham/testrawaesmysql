@@ -1978,8 +1978,8 @@ export default function Home() {
   if (loading) {
     return (
       <Layout>
-        <div className="min-h-screen p-5" dir="rtl">
-          <div className="max-w-7xl mx-auto">
+        <div className="w-full min-h-screen px-4 sm:px-6 py-5" dir="rtl">
+          <div className="w-full">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
               <ChartSkeleton />
               <ChartSkeleton />
@@ -2025,7 +2025,7 @@ export default function Home() {
 
   return (
     <Layout>
-      <div className="min-h-screen p-5" dir="rtl">
+      <div className="w-full min-h-screen px-4 sm:px-6 py-5" dir="rtl">
         <Head>
           <title>التقارير</title>
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -2079,7 +2079,7 @@ export default function Home() {
           }
         `}</style>
 
-        <div className="max-w-7xl mx-auto">
+        <div className="w-full">
           {/* إحصائيات العاملات: جنس المهنة والمهنة — الانتقال إلى قائمة العاملات مع الفلتر */}
           {/* العملاء الذين لديهم في طلبهم ملف سند لامر مرفوع مع السجل المحاسبي للطلب */}
           <div className="bg-white rounded-xl p-6 shadow-sm mb-5 relative">

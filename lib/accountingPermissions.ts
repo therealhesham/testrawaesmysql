@@ -9,7 +9,8 @@ export type AccountingPermissionAction =
   | 'تعديل'
   | 'حذف'
   | 'عرض صفحة المراجعة'
-  | 'إدارة بطاقات المصروفات';
+  | 'إدارة بطاقات المصروفات'
+  | 'إدارة قائمة أنواع المصروفات';
 
 export interface AccountingPermissionResult {
   allowed: boolean;

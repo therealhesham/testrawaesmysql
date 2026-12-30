@@ -4,6 +4,7 @@ import { useRouter } from 'next/router';
 import Layout from 'example/containers/Layout';
 import Style from 'styles/Home.module.css';
 import AlertModal from '../../components/AlertModal';
+import ManageExpenseTypesModal from '../../components/ManageExpenseTypesModal';
 import {
   DocumentDownloadIcon,
   TableIcon,
@@ -14,6 +15,7 @@ import {
   PlusIcon,
   StarIcon,
   CalendarIcon,
+  CogIcon,
 } from '@heroicons/react/outline';
 import { StarIcon as SolidStarIcon } from '@heroicons/react/solid';
 import { jwtDecode } from 'jwt-decode';
@@ -289,6 +291,7 @@ export default function ExpenseCustodyLedgerPage() {
   const [loadingContracts, setLoadingContracts] = useState(false);
   const contractSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [loadingExpenseTypes, setLoadingExpenseTypes] = useState(false);
+  const [showManageExpenseTypesModal, setShowManageExpenseTypesModal] = useState(false);
   const [loading, setLoading] = useState(true);
   const [userName, setUserName] = useState('');
 
@@ -375,6 +378,7 @@ export default function ExpenseCustodyLedgerPage() {
     canEdit: false,
     canDelete: false,
     canManageCards: false,
+    canManageExpenseTypes: false,
   });
   const [permissionsLoaded, setPermissionsLoaded] = useState(false);
 
@@ -409,6 +413,7 @@ export default function ExpenseCustodyLedgerPage() {
             canEdit: accPerms['تعديل'] === true,
             canDelete: accPerms['حذف'] === true,
             canManageCards: accPerms['إدارة بطاقات المصروفات'] === true,
+            canManageExpenseTypes: accPerms['إدارة قائمة أنواع المصروفات'] === true,
           });
 
           if (data.user?.username) {
@@ -1769,15 +1774,30 @@ export default function ExpenseCustodyLedgerPage() {
                         <label className="text-sm font-medium text-gray-700 text-right">
                           نوع المصروف (من دفترة) <span className="text-red-500">*</span>
                         </label>
-                        <button
-                          type="button"
-                          onClick={() => fetchDaftraExpenseTypes(true)}
-                          disabled={loadingExpenseTypes}
-                          className="text-xs text-teal-800 hover:underline flex items-center gap-1 disabled:opacity-50"
-                        >
-                          <RefreshIcon className={`w-3.5 h-3.5 ${loadingExpenseTypes ? 'animate-spin' : ''}`} />
-                          <span>{loadingExpenseTypes ? 'جاري التحديث...' : 'تحديث من دفترة'}</span>
-                        </button>
+                        <div className="flex items-center gap-3">
+                          {accountingPermissions.canManageExpenseTypes && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setShowManageExpenseTypesModal(true)}
+                                className="text-xs text-teal-900 hover:underline font-semibold flex items-center gap-1 cursor-pointer"
+                              >
+                                <CogIcon className="w-3.5 h-3.5" />
+                                <span>تعديل القائمة</span>
+                              </button>
+                              <span className="text-gray-300">|</span>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => fetchDaftraExpenseTypes(true)}
+                            disabled={loadingExpenseTypes}
+                            className="text-xs text-teal-800 hover:underline flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                          >
+                            <RefreshIcon className={`w-3.5 h-3.5 ${loadingExpenseTypes ? 'animate-spin' : ''}`} />
+                            <span>{loadingExpenseTypes ? 'جاري التحديث...' : 'تحديث من دفترة'}</span>
+                          </button>
+                        </div>
                       </div>
 
                       <Select
@@ -2606,6 +2626,25 @@ export default function ExpenseCustodyLedgerPage() {
               </div>
             </div>
           </div>
+        )}
+
+        {accountingPermissions.canManageExpenseTypes && (
+          <ManageExpenseTypesModal
+            isOpen={showManageExpenseTypesModal}
+            onClose={() => setShowManageExpenseTypesModal(false)}
+            onSaved={(updatedList) => {
+              setExpenseTypes(updatedList);
+              // إذا كان الحساب المختار حالياً قد تغيّر شرط إلزامية العقد فيه نحدّثه فوراً
+              if (formData.daftraAccountId) {
+                const stillThere = updatedList.find((o) => o.id === formData.daftraAccountId);
+                if (!stillThere) {
+                  handleExpenseTypeChange('');
+                }
+              }
+              setModalMessage('تم حفظ إعدادات قائمة أنواع المصروفات بنجاح');
+              setShowSuccessModal(true);
+            }}
+          />
         )}
 
         <AlertModal

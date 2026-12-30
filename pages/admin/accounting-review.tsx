@@ -1366,27 +1366,33 @@ export default function AccountingReviewPage() {
   };
 
   const findInstallmentAccounts = (postingAccounts: any[]) => {
-    let riyadhCardId = '';
+    let installmentSettlementAccId = '';
     let riyadhBankId = '';
     let promissoryNoteAccId = '';
     let govExpensesAccId = '';
 
     if (!postingAccounts || postingAccounts.length === 0) {
-      return { riyadhCardId, riyadhBankId, promissoryNoteAccId, govExpensesAccId };
+      return { installmentSettlementAccId, riyadhBankId, promissoryNoteAccId, govExpensesAccId };
     }
 
-    // 1. بطاقة المصروفات (بطاقة بنك الرياض)
-    const cardAcc =
+    // 1. حساب تسويات عقود على دفعات (دائن القيد الثاني)
+    const settlementAcc =
       postingAccounts.find((acc: any) => {
         const a = acc.JournalAccount || acc;
         const n = normalizeArabic(a.name || '');
-        return n.includes('بطاق') && (n.includes('رياض') || n.includes('2298') || n.includes('مصروف'));
+        return n.includes('تسويات') && n.includes('عقود') && n.includes('دفعات');
       }) ||
       postingAccounts.find((acc: any) => {
         const a = acc.JournalAccount || acc;
-        return normalizeArabic(a.name || '').includes('بطاق');
+        const n = normalizeArabic(a.name || '');
+        return n.includes('تسوي') && n.includes('دفعات');
+      }) ||
+      postingAccounts.find((acc: any) => {
+        const a = acc.JournalAccount || acc;
+        const n = normalizeArabic(a.name || '');
+        return n.includes('تسويات') && n.includes('عقود');
       });
-    if (cardAcc) riyadhCardId = (cardAcc.JournalAccount || cardAcc).id;
+    if (settlementAcc) installmentSettlementAccId = (settlementAcc.JournalAccount || settlementAcc).id;
 
     // 2. حساب بنك الرياض (وليس بطاقة المصروفات)
     const bankAcc =
@@ -1434,7 +1440,7 @@ export default function AccountingReviewPage() {
       });
     if (govAcc) govExpensesAccId = (govAcc.JournalAccount || govAcc).id;
 
-    return { riyadhCardId, riyadhBankId, promissoryNoteAccId, govExpensesAccId };
+    return { installmentSettlementAccId, riyadhBankId, promissoryNoteAccId, govExpensesAccId };
   };
 
   const buildInstallmentEntries = (
@@ -1464,7 +1470,7 @@ export default function AccountingReviewPage() {
     const contractText = contractNumber ? ` رقم ${contractNumber}` : '';
     const clientName = order.ClientName || '';
 
-    const { riyadhCardId, riyadhBankId, promissoryNoteAccId, govExpensesAccId } =
+    const { installmentSettlementAccId, riyadhBankId, promissoryNoteAccId, govExpensesAccId } =
       findInstallmentAccounts(postingAccounts);
 
     const invoiceAttachments = order.contract ? [order.contract] : [];
@@ -1522,7 +1528,7 @@ export default function AccountingReviewPage() {
       {
         stage: 'secondary' as const,
         step: 2 as const,
-        title: 'المبلغ الشامل والتأمين مقابل بطاقة المصروفات',
+        title: 'المبلغ الشامل والتأمين مقابل تسويات عقود على دفعات',
         date: today,
         notes: `قيمة العقد مع التأمين للعميل ${clientName}${contractText}`,
         attachmentUrls: invoiceAttachments,
@@ -1540,13 +1546,13 @@ export default function AccountingReviewPage() {
           },
           {
             id: 2,
-            type: 'expense_card',
-            label: 'بطاقة المصروفات - بطاقة بنك الرياض (دائن)',
+            type: 'installment_settlement',
+            label: 'حساب تسويات عقود على دفعات (دائن)',
             debit: '0.00',
             credit: totalWithInsurance ? String(totalWithInsurance) : '0.00',
-            account_id: riyadhCardId,
+            account_id: installmentSettlementAccId,
             cost_center_id: costCenterId,
-            notes: `سداد عبر بطاقة المصروفات لعقد ${clientName}${contractText}`,
+            notes: `تسويات عقود على دفعات لعقد ${clientName}${contractText}`,
           },
         ],
       },
@@ -2172,7 +2178,7 @@ export default function AccountingReviewPage() {
           matchedClientAccountId = (matchedClientAcc.JournalAccount || matchedClientAcc).id;
         }
 
-        const { riyadhCardId, riyadhBankId, promissoryNoteAccId, govExpensesAccId } =
+        const { installmentSettlementAccId, riyadhBankId, promissoryNoteAccId, govExpensesAccId } =
           findInstallmentAccounts(postingAccounts);
 
         const clientTypes = new Set(['client', 'client_insurance', 'client_total', 'client_prom_fee']);
@@ -2189,8 +2195,8 @@ export default function AccountingReviewPage() {
               if (clientTypes.has(newLine.type) && matchedClientAccountId) {
                 newLine.account_id = matchedClientAccountId;
                 hasChanges = true;
-              } else if (newLine.type === 'expense_card' && riyadhCardId) {
-                newLine.account_id = riyadhCardId;
+              } else if (newLine.type === 'installment_settlement' && installmentSettlementAccId) {
+                newLine.account_id = installmentSettlementAccId;
                 hasChanges = true;
               } else if (newLine.type === 'bank_riyadh' && riyadhBankId) {
                 newLine.account_id = riyadhBankId;

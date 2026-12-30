@@ -237,6 +237,11 @@ export async function createAutoCustodyFeedRequest(input: {
   const requiredAmount =
     rawDiff <= 0 ? 0 : Math.ceil((rawDiff - 1e-9) * 100) / 100;
 
+  const title = `طلب تغذية عهدة تلقائي (الوصول للحد الأدنى ${input.minBalance.toFixed(2)} ر.س)`;
+  const notes = `تم إنشاء الطلب تلقائياً بواسطة مراقب رصيد العهدة بعد انخفاض الرصيد إلى ${input.currentBalance.toFixed(
+    2
+  )} ر.س (الحد الأدنى المحدد: ${input.minBalance.toFixed(2)} ر.س). المبلغ المطلوب للوصول للحد الأدنى: ${requiredAmount.toFixed(2)} ر.س.`;
+
   const existingOpen = await prisma.$queryRawUnsafe<any[]>(
     `SELECT * FROM InternalRequest WHERE requestType = 'custody_feed' AND source = 'auto' AND status IN ('جديد', 'قيد التنفيذ', 'تحت المراجعة') ORDER BY id DESC LIMIT 1`
   );
@@ -245,11 +250,13 @@ export async function createAutoCustodyFeedRequest(input: {
     const existing = existingOpen[0];
     await prisma.$executeRawUnsafe(
       `UPDATE InternalRequest
-       SET requestedAmount = ?, currentBalanceAtRequest = ?, minBalanceThreshold = ?, updatedAt = ?
+       SET title = ?, requestedAmount = ?, currentBalanceAtRequest = ?, minBalanceThreshold = ?, notes = ?, updatedAt = ?
        WHERE id = ?`,
+      title,
       requiredAmount,
       Number(input.currentBalance.toFixed(2)),
       Number(input.minBalance.toFixed(2)),
+      notes,
       new Date(),
       existing.id
     );
@@ -261,10 +268,6 @@ export async function createAutoCustodyFeedRequest(input: {
   }
 
   const tempNumber = `REQ-AUTO-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-  const title = `طلب تغذية عهدة تلقائي (الوصول للحد الأدنى ${input.minBalance.toFixed(2)} ر.س)`;
-  const notes = `تم إنشاء الطلب تلقائياً بواسطة مراقب رصيد العهدة بعد انخفاض الرصيد إلى ${input.currentBalance.toFixed(
-    2
-  )} ر.س (الحد الأدنى المحدد: ${input.minBalance.toFixed(2)} ر.س). المبلغ المطلوب للوصول للحد الأدنى: ${requiredAmount.toFixed(2)} ر.س.`;
 
   const now = new Date();
   await prisma.$executeRawUnsafe(
